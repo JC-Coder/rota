@@ -9,7 +9,7 @@ Thanks for helping out. Rota handles people's logins, so the bar for changes to 
 | `crates/rota-core` | The Rust core: the vault, switching with rollback, usage, sign-in, alerts, app setup checks. No UI. |
 | `src-tauri` | The Tauri app: windows, tray, notifications, and the commands the UI calls. |
 | `src` | The React UI. `src/mock.ts` provides sample data when it runs outside Tauri. |
-| `landing` | The landing page, a single static HTML file. |
+| `landing` | The landing page, a small Vite site (`pnpm dev` / `pnpm build` inside `landing`). |
 | `docs/design.md` | How Rota works and what was learned testing against real accounts. Read it before changing the core. |
 
 ## Run it

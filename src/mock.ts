@@ -1,6 +1,6 @@
 // Fake data so the UI runs in a plain browser for design review (`pnpm dev`).
 import type { RotaApi } from "./api";
-import type { Account, OldFolder, Settings, SetupIssue, SyncOutcome } from "./types";
+import type { Account, OldFolder, Settings, SetupIssue, SyncOutcome, Tool } from "./types";
 
 const now = Date.now();
 const H = 3_600_000;
@@ -10,7 +10,7 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 let accounts: Account[] = [
   {
-    id: "a1", name: "Work", color: "teal", accountUuid: "4f6d2a1e-8c3b-4e57-9a0d-2b7c5e19f3a8", email: "sam@northwind.dev",
+    id: "a1", tool: "claude", name: "Work", color: "teal", accountUuid: "4f6d2a1e-8c3b-4e57-9a0d-2b7c5e19f3a8", email: "sam@northwind.dev",
     orgName: "Northwind", plan: "Team Premium", loginExpiresAt: now + 7 * H,
     refreshExpiresAt: now + 25 * D, addedAt: now - 5 * D, isLive: true,
     lastUsage: { extraUsageEnabled: false, fetchedAt: now, limits: [
@@ -20,7 +20,7 @@ let accounts: Account[] = [
     ] },
   },
   {
-    id: "a2", name: "Personal", color: "violet", accountUuid: "bd0941ad-c75c-4044-9b24-b907059e5beb", email: "sam.lee@gmail.com",
+    id: "a2", tool: "claude", name: "Personal", color: "violet", accountUuid: "bd0941ad-c75c-4044-9b24-b907059e5beb", email: "sam.lee@gmail.com",
     orgName: null, plan: "Team", loginExpiresAt: now + 7.5 * H, refreshExpiresAt: now + 18.8 * D,
     addedAt: now - 4 * D, isLive: false,
     lastUsage: { extraUsageEnabled: false, fetchedAt: now, limits: [
@@ -29,12 +29,28 @@ let accounts: Account[] = [
     ] },
   },
   {
-    id: "a3", name: "Side projects", color: "amber", accountUuid: "7a2e9c44-1f0b-4d3e-8e6a-55c1d0b2a9f7", email: "joe.builds@gmail.com",
+    id: "a3", tool: "claude", name: "Side projects", color: "amber", accountUuid: "7a2e9c44-1f0b-4d3e-8e6a-55c1d0b2a9f7", email: "joe.builds@gmail.com",
     orgName: null, plan: "Max 20x", loginExpiresAt: now - H, refreshExpiresAt: now + 3 * D,
     addedAt: now - 27 * D, isLive: false,
     lastUsage: { extraUsageEnabled: true, fetchedAt: now, limits: [
       { kind: "session", group: "session", percent: 93, resetsAt: iso(now + 0.6 * H) },
       { kind: "weekly_all", group: "weekly", percent: 71, resetsAt: iso(now + 1.5 * D) },
+    ] },
+  },
+  {
+    id: "g1", tool: "grok", name: "Grok work", color: "sky", accountUuid: "0b6e3f52-71d4-4c8a-b1e9-3a5d7c902e14", email: "sam@northwind.dev",
+    orgName: "Northwind", plan: "SuperGrok", loginExpiresAt: now + 0.9 * H, refreshExpiresAt: null,
+    addedAt: now - 3 * D, isLive: true,
+    lastUsage: { extraUsageEnabled: true, fetchedAt: now, limits: [
+      { kind: "grok_weekly", group: "weekly", percent: 46, resetsAt: iso(now + 3.2 * D) },
+    ] },
+  },
+  {
+    id: "g2", tool: "grok", name: "Grok personal", color: "rose", accountUuid: "e8a41c07-5b92-4f36-8d70-b2c6a9f1d385", email: "sam.lee@gmail.com",
+    orgName: null, plan: "SuperGrok", loginExpiresAt: now + 0.4 * H, refreshExpiresAt: null,
+    addedAt: now - 2 * D, isLive: false,
+    lastUsage: { extraUsageEnabled: false, fetchedAt: now, limits: [
+      { kind: "grok_weekly", group: "weekly", percent: 12, resetsAt: iso(now + 5.6 * D) },
     ] },
   },
 ];
@@ -70,33 +86,34 @@ export const mockApi: RotaApi = {
   },
   async switchTo(id) {
     await wait(120);
-    const from = accounts.find((a) => a.isLive)?.id;
-    accounts = accounts.map((a) => ({ ...a, isLive: a.id === id }));
-    switchedAway = from !== undefined && from !== id ? true : switchedAway;
+    const tool = accounts.find((a) => a.id === id)!.tool;
+    const from = accounts.find((a) => a.isLive && a.tool === tool)?.id;
+    accounts = accounts.map((a) => (a.tool === tool ? { ...a, isLive: a.id === id } : a));
+    switchedAway = tool === "claude" && from !== undefined && from !== id ? true : switchedAway;
     return structuredClone(accounts.find((a) => a.id === id)!);
   },
-  async addAccount(name, color, email) {
+  async addAccount(tool, name, color, email) {
     cancelled = false;
     await wait(2600);
     if (cancelled) throw "sign-in didn't finish: cancelled";
     const a: Account = {
-      id: crypto.randomUUID(), name: name || email.split("@")[0] || "New account", color,
-      accountUuid: crypto.randomUUID(), email: email || "new.person@example.com", plan: "Pro",
+      id: crypto.randomUUID(), tool, name: name || email.split("@")[0] || "New account", color,
+      accountUuid: crypto.randomUUID(), email: email || "new.person@example.com", plan: tool === "grok" ? "SuperGrok" : "Pro",
       orgName: null, loginExpiresAt: Date.now() + 8 * H, refreshExpiresAt: Date.now() + 30 * D,
       addedAt: Date.now(), isLive: false, lastUsage: null,
     };
     accounts = [...accounts, a];
     return a;
   },
-  async importCurrent(name, color) {
+  async importCurrent(tool, name, color) {
     await wait(300);
     const email = "sam.k@outlook.com";
     const a: Account = {
-      id: crypto.randomUUID(), name: name || email.split("@")[0], color, accountUuid: crypto.randomUUID(),
+      id: crypto.randomUUID(), tool, name: name || email.split("@")[0], color, accountUuid: crypto.randomUUID(),
       email, plan: "Pro", orgName: null, loginExpiresAt: Date.now() + 8 * H, refreshExpiresAt: Date.now() + 30 * D,
       addedAt: Date.now(), isLive: true, lastUsage: null,
     };
-    accounts = [...accounts.map((x) => ({ ...x, isLive: false })), a];
+    accounts = [...accounts.map((x) => (x.tool === tool ? { ...x, isLive: false } : x)), a];
     return a;
   },
   async cancelSignIn() {
@@ -104,7 +121,7 @@ export const mockApi: RotaApi = {
   },
   async relink(id) {
     await wait(2000);
-    accounts = accounts.map((a) => (a.id === id ? { ...a, refreshExpiresAt: Date.now() + 30 * D } : a));
+    accounts = accounts.map((a) => (a.id === id ? { ...a, refreshExpiresAt: a.tool === "grok" ? null : Date.now() + 30 * D } : a));
     return structuredClone(accounts.find((a) => a.id === id)!);
   },
   async update(id, name, color) {
@@ -120,8 +137,8 @@ export const mockApi: RotaApi = {
   },
   async findImportable() {
     return [
-      { path: "C:\\Users\\you\\.claude", email: "sam.k@outlook.com", suggestedName: "", current: true },
-      { path: "C:\\Users\\you\\.claude-acc-client", email: "you@client.com", suggestedName: "client", current: false },
+      { path: "C:\\Users\\you\\.claude", email: "sam.k@outlook.com", suggestedName: "", current: true, tool: "claude" },
+      { path: "C:\\Users\\you\\.claude-acc-client", email: "you@client.com", suggestedName: "client", current: false, tool: "claude" },
     ];
   },
   async setupChecks() {
@@ -140,6 +157,9 @@ export const mockApi: RotaApi = {
   async claudeStatus() {
     return { path: new URLSearchParams(location.search).has("noclaude") ? null : "/opt/homebrew/bin/claude" };
   },
+  async grokStatus() {
+    return { path: new URLSearchParams(location.search).has("nogrok") ? null : "/Users/you/.grok/bin/grok" };
+  },
   async getSettings() {
     return { ...settings };
   },
@@ -148,10 +168,10 @@ export const mockApi: RotaApi = {
     return { ...settings };
   },
   async testNotification() {},
-  async staleSessions() {
-    const live = accounts.find((a) => a.isLive);
-    if (!switchedAway || !live) return { count: 0, accountId: null, apps: [] };
-    const other = accounts.find((a) => !a.isLive)!;
+  async staleSessions(tool: Tool) {
+    const live = accounts.find((a) => a.isLive && a.tool === tool);
+    if (tool !== "claude" || !switchedAway || !live) return { count: 0, accountId: null, apps: [] };
+    const other = accounts.find((a) => !a.isLive && a.tool === tool)!;
     return { count: 3, accountId: other.id, apps: [{ app: "VS Code", count: 2 }, { app: "Terminal", count: 1 }] };
   },
   async oldFolders() {

@@ -8,7 +8,7 @@ use serde::Serialize;
 use crate::error::{Error, Result};
 use crate::live::{self, ClaudePaths};
 use crate::sessions::{self, Session};
-use crate::store::StoreData;
+use crate::store::{StoreData, Tool};
 
 pub const PREFIX: &str = ".claude-acc-";
 
@@ -40,7 +40,7 @@ pub fn list(data: &StoreData, running: &[Session]) -> Vec<OldFolder> {
 
 fn describe(dir: &Path, data: &StoreData, pinned: &[(String, PathBuf)], running: &[Session]) -> OldFolder {
     let acct = live::read_oauth_account(&ClaudePaths::for_config_dir(dir)).ok().flatten();
-    let in_rota = acct.as_ref().and_then(crate::uuid_of).is_some_and(|u| data.by_uuid(&u).is_some());
+    let in_rota = acct.as_ref().and_then(crate::uuid_of).is_some_and(|u| data.by_uuid(Tool::Claude, &u).is_some());
     let mut used_by: Vec<String> = pinned
         .iter()
         .filter(|(_, p)| sessions::same_dir(p, dir))

@@ -8,10 +8,13 @@ use std::time::{Duration, Instant};
 
 use rota_core::alerts::Notified;
 use rota_core::api::HttpApi;
+use rota_core::grok::api::HttpGrokApi;
+use rota_core::grok::live::{self as grok_live, GrokPaths};
+use rota_core::grok::signin as grok_signin;
 use rota_core::live::{self, ClaudePaths};
 use rota_core::sessions::{self, Stale};
-use rota_core::signin::{self, SignIn};
-use rota_core::store::{Account, Store};
+use rota_core::signin;
+use rota_core::store::{Account, Store, Tool};
 use rota_core::settings::{Settings, SettingsStore};
 use rota_core::vault::KeyringVault;
 use rota_core::{AccountView, Rota, SyncOutcome};
@@ -24,7 +27,7 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tauri_plugin_notification::NotificationExt;
 use tokio::sync::{Mutex, Notify};
 
-type Core = Arc<Rota<HttpApi>>;
+type Core = Arc<Rota<HttpApi, HttpGrokApi>>;
 
 struct AppState {
     core: Core,
@@ -76,10 +79,12 @@ async fn switch_account(app: AppHandle, state: State<'_, AppState>, id: String) 
     Ok(a)
 }
 
-/// Run Claude's browser sign-in in a task we can cancel.
-async fn run_sign_in(state: &AppState, email: Option<String>) -> Result<SignIn, String> {
-    let claude = find_claude().await.ok_or_else(|| err(rota_core::Error::ClaudeNotFound))?;
-    let task = tokio::spawn(async move { signin::sign_in(&claude, email.as_deref()).await });
+/// Run a browser sign-in in a task we can cancel.
+async fn run_cancellable<T: Send + 'static>(
+    state: &AppState,
+    work: impl std::future::Future<Output = rota_core::Result<T>> + Send + 'static,
+) -> Result<T, String> {
+    let task = tokio::spawn(work);
     if let Some(old) = state.sign_in.lock().await.replace(task.abort_handle()) {
         old.abort();
     }
@@ -92,18 +97,48 @@ async fn run_sign_in(state: &AppState, email: Option<String>) -> Result<SignIn, 
     }
 }
 
+async fn run_claude_sign_in(state: &AppState, email: Option<String>) -> Result<signin::SignIn, String> {
+    let claude = find_claude().await.ok_or_else(|| err(rota_core::Error::ClaudeNotFound))?;
+    run_cancellable(state, async move { signin::sign_in(&claude, email.as_deref()).await }).await
+}
+
+async fn run_grok_sign_in(state: &AppState) -> Result<grok_signin::GrokSignIn, String> {
+    let grok = find_grok().await.ok_or_else(|| err(rota_core::Error::GrokNotFound))?;
+    run_cancellable(state, async move { grok_signin::sign_in(&grok).await }).await
+}
+
 #[tauri::command]
-async fn add_account(app: AppHandle, state: State<'_, AppState>, name: String, color: String, email: String) -> Result<Account, String> {
-    let s = run_sign_in(&state, Some(email).filter(|e| !e.trim().is_empty())).await?;
-    let a = state.core.add_from_sign_in(&name, &color, s).await.map_err(err)?;
+async fn add_account(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    tool: Tool,
+    name: String,
+    color: String,
+    email: String,
+) -> Result<Account, String> {
+    let a = match tool {
+        Tool::Claude => {
+            let s = run_claude_sign_in(&state, Some(email).filter(|e| !e.trim().is_empty())).await?;
+            state.core.add_from_sign_in(&name, &color, s).await
+        }
+        Tool::Grok => {
+            let s = run_grok_sign_in(&state).await?;
+            state.core.add_grok_from_sign_in(&name, &color, s).await
+        }
+    }
+    .map_err(err)?;
     changed(&app);
     spawn_usage(app.clone(), a.id.clone());
     Ok(a)
 }
 
 #[tauri::command]
-async fn import_current(app: AppHandle, state: State<'_, AppState>, name: String, color: String) -> Result<Account, String> {
-    let a = state.core.import_live(&name, &color).await.map_err(err)?;
+async fn import_current(app: AppHandle, state: State<'_, AppState>, tool: Tool, name: String, color: String) -> Result<Account, String> {
+    let a = match tool {
+        Tool::Claude => state.core.import_live(&name, &color).await,
+        Tool::Grok => state.core.import_grok_live(&name, &color).await,
+    }
+    .map_err(err)?;
     changed(&app);
     spawn_usage(app.clone(), a.id.clone());
     Ok(a)
@@ -119,9 +154,22 @@ async fn cancel_sign_in(state: State<'_, AppState>) -> Result<(), String> {
 
 #[tauri::command]
 async fn relink_account(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<Account, String> {
-    let email = state.core.store().load().map_err(err)?.get(&id).map_err(err)?.email.clone();
-    let s = run_sign_in(&state, Some(email)).await?;
-    let a = state.core.relink_from_sign_in(&id, s).await.map_err(err)?;
+    let (tool, email) = {
+        let data = state.core.store().load().map_err(err)?;
+        let a = data.get(&id).map_err(err)?;
+        (a.tool, a.email.clone())
+    };
+    let a = match tool {
+        Tool::Claude => {
+            let s = run_claude_sign_in(&state, Some(email)).await?;
+            state.core.relink_from_sign_in(&id, s).await
+        }
+        Tool::Grok => {
+            let s = run_grok_sign_in(&state).await?;
+            state.core.relink_grok_from_sign_in(&id, s).await
+        }
+    }
+    .map_err(err)?;
     changed(&app);
     spawn_usage(app.clone(), a.id.clone());
     Ok(a)
@@ -154,12 +202,13 @@ struct Importable {
     path: String,
     email: String,
     suggested_name: String,
-    /// The login Claude Code uses now, which can be added without signing in.
+    /// The login the tool uses now, which can be added without signing in.
     current: bool,
+    tool: Tool,
 }
 
-/// Claude logins already on this computer (the old folder-per-account setup and the
-/// default folder) that Rota doesn't have yet.
+/// Logins already on this computer that Rota doesn't have yet: Claude's old
+/// folder-per-account setup and default folder, and the Grok Build login in use.
 #[tauri::command]
 fn find_importable(state: State<'_, AppState>) -> Result<Vec<Importable>, String> {
     let data = state.core.store().load().map_err(err)?;
@@ -183,7 +232,7 @@ fn find_importable(state: State<'_, AppState>) -> Result<Vec<Importable>, String
             continue;
         }
         let Some(uuid) = rota_core::uuid_of(&acct) else { continue };
-        if data.by_uuid(&uuid).is_some() || out.iter().any(|i: &Importable| i.email == rota_core::email_of(&acct).unwrap_or_default()) {
+        if data.by_uuid(Tool::Claude, &uuid).is_some() || out.iter().any(|i: &Importable| i.email == rota_core::email_of(&acct).unwrap_or_default()) {
             continue;
         }
         out.push(Importable {
@@ -191,18 +240,39 @@ fn find_importable(state: State<'_, AppState>) -> Result<Vec<Importable>, String
             email: rota_core::email_of(&acct).unwrap_or_default(),
             suggested_name: suggested,
             current: dir == home.join(".claude"),
+            tool: Tool::Claude,
+        });
+    }
+    let grok = state.core.grok_paths();
+    if let Ok(Some(session)) = grok_live::read_session(grok)
+        && let Some(entry) = grok_live::primary(&session)
+        && grok_live::refresh_token(entry).is_some()
+        && let Some(uid) = grok_live::user_id(entry)
+        && data.by_uuid(Tool::Grok, uid).is_none()
+    {
+        out.push(Importable {
+            path: grok.home.to_string_lossy().into(),
+            email: grok_live::email(entry).unwrap_or_default().into(),
+            suggested_name: String::new(),
+            current: true,
+            tool: Tool::Grok,
         });
     }
     Ok(out)
 }
 
 #[tauri::command]
-async fn stale_sessions(state: State<'_, AppState>) -> Result<Stale, String> {
-    let Some(live) = state.core.list().map_err(err)?.into_iter().find(|v| v.is_live) else { return Ok(Stale::default()) };
+async fn stale_sessions(state: State<'_, AppState>, tool: Tool) -> Result<Stale, String> {
+    let Some(live) = state.core.list().map_err(err)?.into_iter().find(|v| v.is_live && v.account.tool == tool) else {
+        return Ok(Stale::default());
+    };
     let data = state.core.store().load().map_err(err)?;
     let home = dirs::home_dir().ok_or("no home folder")?;
-    let running = tauri::async_runtime::spawn_blocking(sessions::running).await.map_err(err)?;
-    Ok(sessions::stale(&running, &data.switches, &live.account.id, &home.join(".claude")))
+    let (running, default_dir) = match tool {
+        Tool::Claude => (tauri::async_runtime::spawn_blocking(sessions::running).await.map_err(err)?, home.join(".claude")),
+        Tool::Grok => (tauri::async_runtime::spawn_blocking(sessions::running_grok).await.map_err(err)?, home.join(".grok")),
+    };
+    Ok(sessions::stale(&running, &data.switches_for(tool), &live.account.id, &default_dir))
 }
 
 #[tauri::command]
@@ -276,6 +346,15 @@ struct ClaudeStatus {
 #[tauri::command]
 async fn claude_status() -> ClaudeStatus {
     ClaudeStatus { path: find_claude().await.map(|p| p.to_string_lossy().into()) }
+}
+
+async fn find_grok() -> Option<PathBuf> {
+    tauri::async_runtime::spawn_blocking(grok_signin::find_grok).await.ok().flatten()
+}
+
+#[tauri::command]
+async fn grok_status() -> ClaudeStatus {
+    ClaudeStatus { path: find_grok().await.map(|p| p.to_string_lossy().into()) }
 }
 
 #[tauri::command]
@@ -384,7 +463,7 @@ fn send_alerts(app: &AppHandle) {
 /// poll; a Keychain item (Mac) can't be watched, so it's polled more often.
 fn start_watcher(app: AppHandle, creds_file: Option<PathBuf>) {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<()>();
-    let watcher = creds_file.as_deref().and_then(|f| watch_file(f, tx.clone()));
+    let watcher = creds_file.as_deref().and_then(|f| watch_file(f, tx.clone(), true));
     let every = if watcher.is_some() { Duration::from_secs(60) } else { Duration::from_secs(15) };
     tauri::async_runtime::spawn(async move {
         loop {
@@ -396,28 +475,59 @@ fn start_watcher(app: AppHandle, creds_file: Option<PathBuf>) {
     });
     tauri::async_runtime::spawn(async move {
         let _keep = watcher;
-        let sync = |app: AppHandle| async move {
-            let core = app.state::<AppState>().core.clone();
-            match core.sync_live().await {
-                Ok(SyncOutcome::Unchanged) => {}
-                Ok(o) => {
-                    let _ = app.emit("live-sync", &o);
-                    changed(&app);
-                }
-                Err(e) => eprintln!("rota: sync failed: {e}"),
-            }
-        };
-        sync(app.clone()).await;
+        sync_tool(app.clone(), Tool::Claude).await;
         while rx.recv().await.is_some() {
             // Let a burst of writes settle, then look once.
             tokio::time::sleep(Duration::from_millis(700)).await;
             while rx.try_recv().is_ok() {}
-            sync(app.clone()).await;
+            sync_tool(app.clone(), Tool::Claude).await;
         }
     });
 }
 
-fn watch_file(creds: &std::path::Path, tx: tokio::sync::mpsc::UnboundedSender<()>) -> Option<notify::RecommendedWatcher> {
+/// The same for Grok Build's `auth.json`. Its folder may not exist yet, so the safety
+/// poll also keeps looking for it.
+fn start_grok_watcher(app: AppHandle, auth_file: PathBuf) {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<()>();
+    tauri::async_runtime::spawn(async move {
+        let mut watcher = None;
+        loop {
+            if watcher.is_none() && auth_file.parent().is_some_and(|d| d.is_dir()) {
+                watcher = watch_file(&auth_file, tx.clone(), false);
+            }
+            sync_tool(app.clone(), Tool::Grok).await;
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(60)) => {}
+                _ = rx.recv() => {
+                    tokio::time::sleep(Duration::from_millis(700)).await;
+                    while rx.try_recv().is_ok() {}
+                }
+            }
+        }
+    });
+}
+
+async fn sync_tool(app: AppHandle, tool: Tool) {
+    let core = app.state::<AppState>().core.clone();
+    let outcome = match tool {
+        Tool::Claude => core.sync_live().await,
+        Tool::Grok => core.sync_grok().await,
+    };
+    match outcome {
+        Ok(SyncOutcome::Unchanged) => {}
+        Ok(o) => {
+            let _ = app.emit("live-sync", &o);
+            changed(&app);
+        }
+        Err(e) => eprintln!("rota: {} sync failed: {e}", tool.label()),
+    }
+}
+
+fn watch_file(
+    creds: &std::path::Path,
+    tx: tokio::sync::mpsc::UnboundedSender<()>,
+    create_dir: bool,
+) -> Option<notify::RecommendedWatcher> {
     use notify::{RecursiveMode, Watcher};
     let file_name = creds.file_name().map(|f| f.to_owned());
     let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
@@ -430,7 +540,9 @@ fn watch_file(creds: &std::path::Path, tx: tokio::sync::mpsc::UnboundedSender<()
     .map_err(|e| eprintln!("rota: can't watch the login file: {e}"))
     .ok()?;
     let dir = creds.parent()?;
-    let _ = std::fs::create_dir_all(dir);
+    if create_dir {
+        let _ = std::fs::create_dir_all(dir);
+    }
     watcher
         .watch(dir, RecursiveMode::NonRecursive)
         .map_err(|e| eprintln!("rota: can't watch {}: {e}", dir.display()))
@@ -452,17 +564,26 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let state = app.state::<AppState>();
     let accounts = state.core.list().unwrap_or_default();
     let settings = state.settings.load().unwrap_or_default();
-    for v in &accounts {
-        let a = &v.account;
-        let session = a
-            .last_usage
-            .as_ref()
-            .and_then(|u| u.limits.iter().find(|l| l.kind == "session"))
-            .map(|l| format!("  {:.0}%", l.percent))
-            .unwrap_or_default();
-        let name = settings.shown(&a.name);
-        let label = if v.is_live { format!("● {name}{session}") } else { format!("    {name}{session}") };
-        menu.append(&MenuItem::with_id(app, format!("switch:{}", a.id), label, !v.is_live, None::<&str>)?)?;
+    let both = [Tool::Claude, Tool::Grok].iter().all(|t| accounts.iter().any(|v| v.account.tool == *t));
+    for tool in [Tool::Claude, Tool::Grok] {
+        let group: Vec<_> = accounts.iter().filter(|v| v.account.tool == tool).collect();
+        if both {
+            if tool == Tool::Grok {
+                menu.append(&PredefinedMenuItem::separator(app)?)?;
+            }
+            menu.append(&MenuItem::with_id(app, format!("header:{tool:?}"), tool.label(), false, None::<&str>)?)?;
+        }
+        for v in group {
+            let a = &v.account;
+            let limit = a.last_usage.as_ref().and_then(|u| match tool {
+                Tool::Claude => u.limits.iter().find(|l| l.kind == "session"),
+                Tool::Grok => u.limits.first(),
+            });
+            let meter = limit.map(|l| format!("  {:.0}%", l.percent)).unwrap_or_default();
+            let name = settings.shown(&a.name);
+            let label = if v.is_live { format!("● {name}{meter}") } else { format!("    {name}{meter}") };
+            menu.append(&MenuItem::with_id(app, format!("switch:{}", a.id), label, !v.is_live, None::<&str>)?)?;
+        }
     }
     if !accounts.is_empty() {
         menu.append(&PredefinedMenuItem::separator(app)?)?;
@@ -647,8 +768,17 @@ fn apply_glass(app: &AppHandle, w: &WebviewWindow) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let paths = ClaudePaths::default_home().expect("home folder");
+    let grok_paths = GrokPaths::default_home().expect("home folder");
+    let grok_auth = grok_paths.auth_file();
     let store = Store::new(Store::default_path().expect("app data folder"));
-    let core: Core = Arc::new(Rota::new(paths.clone(), store, Box::new(KeyringVault::new("Rota")), HttpApi::new()));
+    let core: Core = Arc::new(Rota::new(
+        paths.clone(),
+        grok_paths,
+        store,
+        Box::new(KeyringVault::new("Rota")),
+        HttpApi::new(),
+        HttpGrokApi::new(),
+    ));
     let settings = SettingsStore::new(SettingsStore::default_path().expect("app data folder"));
     let notified = Notified::new(Notified::default_path().expect("app data folder"));
 
@@ -726,6 +856,7 @@ pub fn run() {
                 show_main(&handle);
             }
             start_watcher(handle.clone(), paths.credentials_file().map(PathBuf::from));
+            start_grok_watcher(handle.clone(), grok_auth.clone());
             tauri::async_runtime::spawn(usage_loop(handle));
             Ok(())
         })
@@ -759,6 +890,7 @@ pub fn run() {
             autostart_enabled,
             set_autostart,
             claude_status,
+            grok_status,
             get_settings,
             save_settings,
             test_notification,

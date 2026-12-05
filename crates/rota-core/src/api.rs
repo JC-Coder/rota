@@ -87,15 +87,19 @@ impl Default for HttpApi {
 }
 
 fn net_err(e: reqwest::Error) -> Error {
-    // Include the underlying cause (TLS, DNS, ...) so failures are diagnosable.
+    Error::Api(describe(&e))
+}
+
+/// Include the underlying cause (TLS, DNS, ...) so failures are diagnosable.
+pub(crate) fn describe(e: &reqwest::Error) -> String {
     let mut msg = e.to_string();
-    let mut src = std::error::Error::source(&e);
+    let mut src = std::error::Error::source(e);
     while let Some(s) = src {
         msg.push_str(": ");
         msg.push_str(&s.to_string());
         src = s.source();
     }
-    Error::Api(msg)
+    msg
 }
 
 async fn check(resp: reqwest::Response) -> Result<reqwest::Response> {

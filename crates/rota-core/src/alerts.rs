@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use crate::error::{Error, Result};
 use crate::rota::AccountView;
 use crate::settings::Settings;
+use crate::store::Tool;
 use crate::usage::UsageLimit;
 
 const MINUTE: i64 = 60_000;
@@ -26,7 +27,7 @@ pub struct Alert {
 
 pub fn due(accounts: &[AccountView], settings: &Settings, now: i64) -> Vec<Alert> {
     let mut out = vec![];
-    if let Some(live) = accounts.iter().find(|v| v.is_live) {
+    for live in accounts.iter().filter(|v| v.is_live) {
         usage_alerts(live, accounts, settings, now, &mut out);
     }
     if settings.notify_login {
@@ -49,7 +50,7 @@ fn usage_alerts(live: &AccountView, all: &[AccountView], settings: &Settings, no
         }
         let window = l.resets_at.as_deref().unwrap_or("");
         let when = resets.map(|t| format!("It resets {}.", in_time(t - now))).unwrap_or_default();
-        let best = most_room(all, now).filter(|(_, p)| *p < threshold);
+        let best = most_room(all, a.tool, now).filter(|(_, p)| *p < threshold);
         if settings.notify_limit && l.percent >= 100.0 {
             let tip = best
                 .map(|(n, p)| format!(" Switch to {} ({p:.0}% used) from the Rota menu.", settings.shown(&n)))
@@ -70,10 +71,11 @@ fn usage_alerts(live: &AccountView, all: &[AccountView], settings: &Settings, no
     }
 }
 
-/// The idle account with the lowest peak usage that can still be switched to.
-fn most_room(all: &[AccountView], now: i64) -> Option<(String, f64)> {
+/// The idle account of the same tool with the lowest peak usage that can still be
+/// switched to.
+fn most_room(all: &[AccountView], tool: Tool, now: i64) -> Option<(String, f64)> {
     all.iter()
-        .filter(|v| !v.is_live && v.account.refresh_expires_at.is_none_or(|t| t > now))
+        .filter(|v| v.account.tool == tool && !v.is_live && v.account.refresh_expires_at.is_none_or(|t| t > now))
         .filter_map(|v| {
             let u = v.account.last_usage.as_ref()?;
             Some((v.account.name.clone(), u.limits.iter().map(|l| l.percent).fold(0.0, f64::max)))
@@ -110,6 +112,9 @@ fn limit_name(l: &UsageLimit) -> &'static str {
         "weekly_opus" => "its weekly Opus limit",
         "weekly_sonnet" => "its weekly Sonnet limit",
         "weekly_scoped" => "a weekly model limit",
+        "grok_weekly" => "its weekly limit",
+        "grok_monthly" => "its monthly limit",
+        "grok_usage" => "its usage limit",
         _ => "a usage limit",
     }
 }
@@ -224,6 +229,7 @@ mod tests {
         AccountView {
             account: Account {
                 id: name.to_lowercase(),
+                tool: Tool::Claude,
                 name: name.into(),
                 color: "teal".into(),
                 account_uuid: name.into(),
@@ -322,6 +328,37 @@ mod tests {
         let mut stale = view("Work", true, &[("session", 95.0)], None);
         stale.account.last_usage.as_mut().unwrap().fetched_at = NOW - 2 * HOUR;
         assert!(due(&[stale], &Settings::default(), NOW).is_empty());
+    }
+
+    fn grok(mut v: AccountView) -> AccountView {
+        v.account.tool = Tool::Grok;
+        v.account.id = format!("grok-{}", v.account.id);
+        v
+    }
+
+    #[test]
+    fn each_live_account_gets_its_own_warnings_and_suggestions() {
+        let accounts = [
+            view("Work", true, &[("session", 84.0)], None),
+            view("Home", false, &[("session", 10.0)], None),
+            grok(view("Sam", true, &[("grok_weekly", 90.0)], None)),
+            grok(view("Pal", false, &[("grok_weekly", 30.0)], None)),
+        ];
+        let alerts = due(&accounts, &Settings::default(), NOW);
+        assert_eq!(keys(&alerts), ["usage:work:session", "usage:grok-sam:grok_weekly"]);
+        assert_eq!(alerts[0].body, "It resets in 2h 0m. Home has the most room (10% used).");
+        assert_eq!(alerts[1].title, "Sam is at 90% of its weekly limit");
+        assert_eq!(alerts[1].body, "It resets in 2h 0m. Pal has the most room (30% used).");
+    }
+
+    #[test]
+    fn grok_limit_names_and_no_cross_tool_suggestions() {
+        let accounts = [grok(view("Sam", true, &[("grok_monthly", 100.0)], None)), view("Home", false, &[("session", 0.0)], None)];
+        let alerts = due(&accounts, &Settings::default(), NOW);
+        assert_eq!(alerts[0].title, "Sam hit its monthly limit");
+        assert_eq!(alerts[0].body, "It resets in 2h 0m.");
+        let usage = [grok(view("Sam", true, &[("grok_usage", 85.0)], None))];
+        assert_eq!(due(&usage, &Settings::default(), NOW)[0].title, "Sam is at 85% of its usage limit");
     }
 
     #[test]

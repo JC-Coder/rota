@@ -26,6 +26,7 @@ export function SettingsSheet(p: {
   autostart: boolean | null;
   onAutostart(on: boolean): Promise<void>;
   claudePath: string | null | undefined;
+  grokPath?: string | null;
   issues: SetupIssue[];
   importable: Importable[];
   folders: OldFolder[];
@@ -217,7 +218,7 @@ export function SettingsSheet(p: {
                 </Section>
 
                 {p.importable.length > 0 && (
-                  <Section title="Claude logins found on this computer">
+                  <Section title={p.importable.some((i) => i.tool === "grok") ? "Logins found on this computer" : "Claude logins found on this computer"}>
                     <p className="text-[13px] text-muted">
                       Your current login is added as is. Others sign in fresh, so their folder keeps working on its own.
                     </p>
@@ -225,7 +226,10 @@ export function SettingsSheet(p: {
                       <div key={i.path} className="flex items-center gap-3 rounded-xl bg-sunken px-3 py-2.5">
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-sm font-semibold">{s?.hideDetails ? HIDDEN : i.email}</span>
-                          <span className="block truncate text-xs text-muted">{i.current ? "In use now · no sign-in needed" : i.path}</span>
+                          <span className="block truncate text-xs text-muted">
+                            {i.tool === "grok" ? "Grok Build · " : ""}
+                            {i.current ? "In use now · no sign-in needed" : i.path}
+                          </span>
                         </span>
                         <Button variant="outline" onClick={() => p.onAddFound(i)}>Add</Button>
                       </div>
@@ -251,6 +255,9 @@ export function SettingsSheet(p: {
                       ? `Claude Code: ${p.claudePath}`
                       : "Claude Code isn't installed, or Rota can't find it."}
                 </p>
+                {p.grokPath && (
+                  <p className="mt-1 truncate text-xs text-muted" title={p.grokPath}>Grok Build: {p.grokPath}</p>
+                )}
               </motion.div>
             </Dialog.Content>
           </Dialog.Portal>

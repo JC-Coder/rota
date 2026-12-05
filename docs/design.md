@@ -13,7 +13,7 @@ For each account, the app also shows:
 - which email, plan and organization it belongs to
 - how long the login has left before it needs signing in again
 
-Out of scope: the Claude chat app, claude.ai, and other tools (Codex, Antigravity). The design leaves room to add other tools later. We only build Claude Code now.
+Out of scope: the Claude chat app, claude.ai, and tools without a shared login folder. Grok Build was added on 2026-12-05 (see the last section); Codex is next.
 
 ## 2. The core idea: one shared folder, swap only the login
 
@@ -322,3 +322,17 @@ Next:
 - **Sessions still on the old account.** Rota now records each switch (the last 20, in `accounts.json`) and lists running Claude Code processes with `sysinfo` (`rota-core/src/sessions.rs`). A session uses whichever account was live when it started, so any session that started on a different account than the one in use is counted, along with the app it runs in (VS Code, T3 Code, Terminal and so on). Sessions with their own `CLAUDE_CONFIG_DIR` are left out, since they never follow switches. The switch message gives the count, and a line under the account in use names the old account and the apps until those sessions are restarted (or you hide it). Checked on this Mac: it found all six running sessions in VS Code and T3 Code in about 25 ms.
 - **Clean up old folders.** Settings lists each `~/.claude-acc-*` folder (`rota-core/src/folders.rs`). One can go to the Trash (Recycle Bin on Windows) only when its account is in Rota and nothing uses it: no `CLAUDE_CONFIG_DIR`, no VS Code-style setting, no T3 Code provider (even a turned-off one) and no running session. Rota checks again just before moving it. On a Mac it uses the system's own move to Trash, so there's no prompt to control Finder, and it also deletes that folder's Keychain item. Nothing is ever deleted outright.
 - **Native look.** The main window and the panel use the system's translucent background: vibrancy on a Mac (sidebar material for the window, popover for the panel) and Mica on Windows 11. The page lets it show through only when the effect actually turned on, so Windows 10 keeps the solid background. This needs Tauri's `macOSPrivateApi`, which only matters for the App Store.
+
+### Grok Build (2026-12-05)
+
+Grok Build is open source (github.com/xai-org/grok-build), so its login handling was read from the code rather than guessed. It fits Rota's model well: one home folder, one login file, standard OAuth renewals.
+
+- **Where the login lives.** `~/.grok/auth.json` (or `$GROK_HOME/auth.json`) maps a scope key to an entry. The browser login sits under `https://auth.x.ai::<client id>`: access key, rotating refresh key, expiry, issuer, client id, and the user's id, email, team and organization. A user's plain API key sits in the same file under `xai::api_key`. MCP tool logins are in a separate `mcp_credentials.json`.
+- **What Rota swaps.** Every entry except `xai::api_key`. The API key, `config.toml`, sessions and MCP logins are never touched. Each account's entries are saved verbatim in its vault slot, so fields Rota doesn't know survive.
+- **Grok's lock.** Grok writes `auth.json` atomically and serializes writers with an exclusive lock on `auth.json.lock`. Its code is explicit that the lock file must never be deleted and a held lock never broken, or two processes can spend the same refresh key. Rota takes the same lock for its read-modify-write, waits up to 10 seconds, and otherwise gives up without changing anything.
+- **Who the login belongs to.** Unlike Claude Code, Grok writes the identity and the keys together in one entry, so the entry's `user_id` can be trusted to say whose login is live. No profile call is needed.
+- **Renewing.** Standard OIDC: discover the issuer's token endpoint, then a `refresh_token` grant with Grok's client id (plus the principal type and id for team logins). Each renewal returns a new refresh key, so the same rules as Claude apply: save it before anything else, and never renew the login that's live, because the `grok` CLI owns that one. An `invalid_grant` reply marks the account as needing a new sign-in.
+- **Usage.** Grok Build reads its allowance from `GET https://cli-chat-proxy.grok.com/v1/billing?format=credits`: a usage percentage, the period type (weekly or monthly) and when it ends. Rota shows that as one meter. Team accounts whose usage is managed by the team may not get one.
+- **Signing in.** `grok login` with `GROK_HOME` pointed at a temporary folder, the same isolation trick as `CLAUDE_CONFIG_DIR` for Claude. The new login lands only there; Rota reads it and deletes the folder.
+- **Running sessions.** A running `grok` keeps its login in memory and only adopts a newer one from disk, so sessions started before a switch stay on the old account until restarted, as with Claude. Rota counts them the same way, leaving out any with their own `GROK_HOME`.
+- **One account in use per tool.** Claude and Grok accounts live side by side. Each tool has its own account in use (`active_id` and `grok_active_id`), and a switch for one never touches the other's files.

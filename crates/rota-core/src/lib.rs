@@ -1,10 +1,11 @@
-//! Rota core: keeps several Claude Code logins and swaps the live one, so every app
-//! using the default Claude folder follows the switch.
+//! Rota core: keeps several Claude Code and Grok Build logins and swaps the live one, so
+//! every app using the tool's default folder follows the switch.
 
 pub mod alerts;
 pub mod api;
 pub mod error;
 pub mod folders;
+pub mod grok;
 pub mod live;
 pub mod login;
 mod rota;

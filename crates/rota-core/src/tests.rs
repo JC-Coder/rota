@@ -5,6 +5,8 @@ use std::sync::Mutex;
 use serde_json::{Value, json};
 
 use crate::api::{Api, Profile, ProfileAccount, TokenResponse};
+use crate::grok::live::GrokPaths;
+use crate::grok::tests::FakeGrokApi;
 use crate::live::{self, ClaudePaths};
 use crate::login;
 use crate::signin::SignIn;
@@ -15,7 +17,7 @@ use crate::{Error, Rota, SyncOutcome};
 const FAR: i64 = 4_000_000_000_000; // year 2096
 
 #[derive(Default)]
-struct FakeApi {
+pub(crate) struct FakeApi {
     /// access token -> (account uuid, email)
     owners: Mutex<HashMap<String, (String, String)>>,
     refreshes: Mutex<Vec<String>>,
@@ -64,7 +66,7 @@ fn sign_in(tag: &str, uuid: &str) -> SignIn {
 struct Env {
     _dir: tempfile::TempDir,
     paths: ClaudePaths,
-    rota: Rota<FakeApi>,
+    rota: Rota<FakeApi, FakeGrokApi>,
 }
 
 fn env() -> Env {
@@ -77,7 +79,8 @@ fn env() -> Env {
     let api = FakeApi::default();
     api.own("acc-a", "A");
     api.own("acc-b", "B");
-    let rota = Rota::new(paths.clone(), store, Box::new(MemoryVault::default()), api);
+    let grok_paths = GrokPaths::for_home(dir.path().join("grok"));
+    let rota = Rota::new(paths.clone(), grok_paths, store, Box::new(MemoryVault::default()), api, FakeGrokApi::default());
     Env { _dir: dir, paths, rota }
 }
 

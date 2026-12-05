@@ -1,4 +1,5 @@
 import type { Account, Stale, UsageLimit } from "./types";
+import { TOOL_LABEL } from "./types";
 
 const DAY = 86_400_000;
 
@@ -20,6 +21,12 @@ export function limitLabel(l: UsageLimit): string {
       return "Sonnet this week";
     case "weekly_scoped":
       return "Model limit this week";
+    case "grok_weekly":
+      return "This week";
+    case "grok_monthly":
+      return "This month";
+    case "grok_usage":
+      return "Usage";
     default:
       return l.kind.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
   }
@@ -63,6 +70,7 @@ export function loginText(a: Account, now = Date.now()): string {
 
 export function mainLimits(a: Account): UsageLimit[] {
   const ls = a.lastUsage?.limits ?? [];
+  if (a.tool === "grok") return ls.slice(0, 1);
   const session = ls.find((l) => l.kind === "session");
   const week = ls.find((l) => l.kind === "weekly_all");
   return [session, week].filter(Boolean) as UsageLimit[];
@@ -88,17 +96,28 @@ export function updatedText(ms: number, now = Date.now()): string {
 export function groupLabel(group: string): string {
   if (group === "session") return "Session";
   if (group === "weekly") return "Weekly";
+  if (group === "monthly") return "Monthly";
   return group.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => (n === 1 ? one : many);
+
+/** What a running session of the tool is called: "Claude" sessions, "Grok Build" sessions. */
+export function sessionName(tool: Account["tool"]): string {
+  return tool === "grok" ? TOOL_LABEL.grok : "Claude";
+}
+
+/** The quiet line shown where a Grok account has no meter. */
+export function noMeterText(a: Account): string {
+  return a.lastUsage && a.orgName ? "Usage is managed by your team" : "Usage isn't available yet";
+}
 
 /** "2 Claude sessions are still on Work (VS Code 2). Restart them to use Personal." */
 export function staleText(st: Stale, live: Account, nameOf: (id: string) => string | undefined): string {
   const on = (st.accountId && nameOf(st.accountId)) || "the account from before";
   const where = st.apps.map((a) => (st.apps.length === 1 && a.count === 1 ? a.app : `${a.app} ${a.count}`)).join(", ");
   const n = st.count;
-  return `${n} Claude ${plural(n, "session is", "sessions are")} still on ${on} (${where}). Restart ${plural(n, "it", "them")} to use ${live.name}.`;
+  return `${n} ${sessionName(live.tool)} ${plural(n, "session is", "sessions are")} still on ${on} (${where}). Restart ${plural(n, "it", "them")} to use ${live.name}.`;
 }
 
 /** An idle account worth switching to: the live one is nearly out and this one has room. */

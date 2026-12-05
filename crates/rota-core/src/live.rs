@@ -251,9 +251,9 @@ fn parse_object(bytes: Option<Vec<u8>>, label: &Path) -> Result<Option<Map<Strin
 /// Claude Code's Keychain format. The value normally sits in one item
 /// (`<service>` / `<account>`). Large values are split: a manifest at
 /// `<account>#m` holds `{"n": pieces, "l": total length}`, and
-/// `<account>#0..n` hold base64 pieces of the JSON. We read both forms and always
-/// write the single-item form, then remove old pieces (Claude Code reads the single item
-/// first).
+/// `<account>#0..n` hold base64 pieces of the JSON. We read both forms, and write
+/// the single-item form when it fits in `security -i`'s 4096-byte line buffer or
+/// the split form otherwise (removing the other form so reads stay consistent).
 ///
 /// Like Claude Code, we go through the `security` tool. Its items trust that tool, so
 /// reading them never shows an access prompt and Rota never adds itself to their
@@ -296,6 +296,21 @@ mod keychain {
         Error::Vault(msg.lines().find(|l| !l.trim().is_empty()).unwrap_or("Keychain error").trim().to_string())
     }
 
+    // `security -w` prints hex instead of UTF-8 when the stored bytes contain control
+    // characters or non-ASCII bytes.
+    pub(super) fn decode_hex_if_needed(s: String) -> String {
+        if s.len() >= 2 && s.len().is_multiple_of(2) && s.bytes().all(|b| b.is_ascii_hexdigit()) {
+            let bytes: std::result::Result<Vec<u8>, _> =
+                (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16)).collect();
+            if let Ok(b) = bytes
+                && let Ok(decoded) = String::from_utf8(b)
+            {
+                return decoded;
+            }
+        }
+        s
+    }
+
     fn get(service: &str, suffix: Option<&str>) -> Result<Option<String>> {
         let acct = account(suffix);
         let out = security(&["find-generic-password", "-a", &acct, "-s", service, "-w"], None)?;
@@ -305,7 +320,7 @@ mod keychain {
                 if s.ends_with('\n') {
                     s.pop();
                 }
-                Ok(Some(s))
+                Ok(Some(decode_hex_if_needed(s)))
             }
             Some(NOT_FOUND) => Ok(None),
             _ => Err(failure(&out)),
@@ -348,15 +363,41 @@ mod keychain {
         String::from_utf8(bytes).map(Some).map_err(|e| Error::Vault(e.to_string()))
     }
 
-    pub fn write(service: &str, text: &str) -> Result<()> {
+    // `security -i` truncates stdin lines at 4096 bytes. Keep single-item lines well below
+    // that, and split larger payloads into `#m` / `#0..n` base64 chunks.
+    const MAX_SINGLE_LINE_BYTES: usize = 3800;
+    const CHUNK_BASE64_BYTES: usize = 1500;
+
+    fn write_item(service: &str, suffix: Option<&str>, text: &str) -> Result<()> {
         let hex: String = text.bytes().map(|b| format!("{b:02x}")).collect();
         // Sent on stdin, so the login never shows up in the process list.
-        let line = format!("add-generic-password -U -a \"{}\" -s \"{service}\" -X \"{hex}\"\n", account(None));
+        let line = format!("add-generic-password -U -a \"{}\" -s \"{service}\" -X \"{hex}\"\n", account(suffix));
         let out = security(&["-i"], Some(&line))?;
         if !out.status.success() {
             return Err(failure(&out));
         }
-        remove_pieces(service)
+        Ok(())
+    }
+
+    pub fn write(service: &str, text: &str) -> Result<()> {
+        // `add-generic-password -U -a "<acct>" -s "<service>" -X "<hex>"\n`
+        let est_line_len = account(None).len() + service.len() + text.len() * 2 + 46;
+        if est_line_len <= MAX_SINGLE_LINE_BYTES {
+            write_item(service, None, text)?;
+            return remove_pieces(service);
+        }
+
+        // Remove the single item first because Claude Code reads it before `#m`.
+        del(service, None)?;
+        remove_pieces(service)?;
+
+        let b64 = base64::engine::general_purpose::STANDARD.encode(text.as_bytes());
+        let chunks: Vec<&str> = b64.as_bytes().chunks(CHUNK_BASE64_BYTES).map(|c| std::str::from_utf8(c).unwrap()).collect();
+        for (i, chunk) in chunks.iter().enumerate() {
+            write_item(service, Some(&i.to_string()), chunk)?;
+        }
+        let manifest = format!("{{\"n\":{},\"l\":{}}}", chunks.len(), b64.len());
+        write_item(service, Some("m"), &manifest)
     }
 
     pub fn delete(service: &str) -> Result<()> {
@@ -481,6 +522,39 @@ mod tests {
 
         delete_credentials(&p.credentials).unwrap();
         assert!(read_login(&p).unwrap().is_none());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn keychain_round_trip_large_payload_uses_chunks_and_cleans_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = ClaudePaths::for_config_dir(dir.path());
+        let CredStore::Keychain { service } = p.credentials.clone() else { panic!("expected Keychain on macOS") };
+        struct Guard(CredStore);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                let _ = delete_credentials(&self.0);
+            }
+        }
+        let _guard = Guard(p.credentials.clone());
+
+        let big_token = "x".repeat(3000);
+        write_login(&p, &json!({"accessToken": big_token})).unwrap();
+        assert_eq!(read_login(&p).unwrap().unwrap()["accessToken"], big_token);
+        // Single item must not exist when chunked, so Claude Code reads `#m`.
+        assert!(keychain::read(&service).unwrap().is_some());
+
+        // Switching back to a small payload should remove chunks and work cleanly.
+        write_login(&p, &json!({"accessToken": "small"})).unwrap();
+        assert_eq!(read_login(&p).unwrap().unwrap()["accessToken"], "small");
+    }
+
+    #[test]
+    fn decode_hex_handles_hex_and_plain_json() {
+        let plain = r#"{"claudeAiOauth":{"accessToken":"abc"}}"#;
+        let hex: String = plain.bytes().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(keychain::decode_hex_if_needed(hex), plain);
+        assert_eq!(keychain::decode_hex_if_needed(plain.into()), plain);
     }
 
     #[test]

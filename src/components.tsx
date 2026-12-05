@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { ChevronDown, ChevronRight, KeyRound, Pencil, RefreshCw, Trash2 } from "lucide-react";
 import type { Account, AccountColor, UsageLimit } from "./types";
 import { COLORS } from "./types";
-import { limitLabel, loginHealth, loginText, mainLimits, resetText } from "./format";
+import { limitLabel, loginHealth, loginText, mainLimits, noMeterText, resetText } from "./format";
 
 const CELLS = 20;
 
@@ -126,7 +126,12 @@ export function Actions({ account, h }: { account: Account; h: ActionHandlers })
   );
 }
 
-/** The account Claude Code is using right now. */
+/** A small label above one tool's accounts when Rota holds accounts for more than one tool. */
+export function ToolHeading({ children }: { children: React.ReactNode }) {
+  return <h2 className="mb-2 px-1 text-[13px] font-bold tracking-tight">{children}</h2>;
+}
+
+/** The account its tool is using right now. */
 export function OnShift({ account, onOpen, onRefresh, refreshing, switchedAt, collapsed, onToggle }: {
   account: Account;
   onOpen(): void;
@@ -212,7 +217,9 @@ export function OnShift({ account, onOpen, onRefresh, refreshing, switchedAt, co
                     ))}
                   </div>
                 ) : (
-                  <p className="text-[13px] text-muted">Usage shows up here once Claude Code has renewed this login.</p>
+                  <p className="text-[13px] text-muted">
+                    {account.tool === "grok" ? noMeterText(account) : "Usage shows up here once Claude Code has renewed this login."}
+                  </p>
                 )}
 
                 <div className="flex items-center justify-between gap-3">

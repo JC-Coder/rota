@@ -8,6 +8,8 @@
 use std::path::PathBuf;
 
 use rota_core::api::HttpApi;
+use rota_core::grok::api::HttpGrokApi;
+use rota_core::grok::live::GrokPaths;
 use rota_core::live::ClaudePaths;
 use rota_core::signin;
 use rota_core::store::Store;
@@ -38,7 +40,7 @@ async fn run() -> Result<(), Error> {
         None => Store::default_path()?,
     });
     let vault = KeyringVault::new(take("--vault").unwrap_or_else(|| "Rota".into()));
-    let rota = Rota::new(paths, store, Box::new(vault), HttpApi::new());
+    let rota = Rota::new(paths, GrokPaths::default_home()?, store, Box::new(vault), HttpApi::new(), HttpGrokApi::new());
 
     let arg = |i: usize| args.get(i).cloned().unwrap_or_default();
     let find = |key: &str| -> Result<String, Error> { Ok(rota.store().load()?.find(key)?.id.clone()) };

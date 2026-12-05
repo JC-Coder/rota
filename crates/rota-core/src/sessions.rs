@@ -39,6 +39,15 @@ pub struct AppCount {
 
 /// Every Claude Code session running now, one per session (not its helper processes).
 pub fn running() -> Vec<Session> {
+    collect(is_claude, "CLAUDE_CONFIG_DIR")
+}
+
+/// Every Grok Build session running now. `GROK_HOME` plays the part of the config folder.
+pub fn running_grok() -> Vec<Session> {
+    collect(is_grok, "GROK_HOME")
+}
+
+fn collect(is_tool: fn(&Process) -> bool, dir_var: &str) -> Vec<Session> {
     let Ok(mut sys) = System::new() else { return vec![] };
     sys.refresh_processes_specifics(
         ProcessesToUpdate::All,
@@ -49,7 +58,7 @@ pub fn running() -> Vec<Session> {
             .with_environ(UpdateKind::OnlyIfNotSet),
     );
     let procs = sys.processes();
-    let is_session = |pid: &Pid| procs.get(pid).is_some_and(is_claude);
+    let is_session = |pid: &Pid| procs.get(pid).is_some_and(is_tool);
     procs
         .iter()
         .filter(|(pid, _)| is_session(pid))
@@ -59,7 +68,7 @@ pub fn running() -> Vec<Session> {
             pid: pid.as_u32(),
             started_at: p.start_time() as i64 * 1000,
             app: app_of(procs, *pid),
-            config_dir: env_var(p, "CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty()).map(PathBuf::from),
+            config_dir: env_var(p, dir_var).filter(|v| !v.is_empty()).map(PathBuf::from),
         })
         .collect()
 }
@@ -94,6 +103,16 @@ pub fn stale(sessions: &[Session], switches: &[Switch], live_id: &str, default_d
     Stale { count: accounts.len(), account_id, apps }
 }
 
+/// How many sessions are known to have started on `id` (by the recorded switches) and
+/// follow the default folder.
+pub fn on_account(sessions: &[Session], switches: &[Switch], id: &str, default_dir: &Path) -> usize {
+    sessions
+        .iter()
+        .filter(|s| s.config_dir.as_deref().is_none_or(|d| same_dir(d, default_dir)))
+        .filter(|s| switches.iter().rev().find(|w| w.at <= s.started_at).is_some_and(|w| w.id == id))
+        .count()
+}
+
 pub fn same_dir(a: &Path, b: &Path) -> bool {
     let norm = |p: &Path| {
         let p = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
@@ -118,6 +137,16 @@ fn is_claude(p: &Process) -> bool {
         });
     let first_arg = args.iter().skip(if via_node { 2 } else { 1 }).find(|a| !a.starts_with('-'));
     (native || via_node) && first_arg.is_none_or(|a| a != "auth")
+}
+
+fn is_grok(p: &Process) -> bool {
+    let exe = p.exe().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from(p.name()));
+    let stem = exe.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+    // The installer links `~/.grok/bin/grok` to a download named like `grok-macos-aarch64`,
+    // and the resolved executable is what the OS reports.
+    let named = stem == "grok" || ["grok-macos-", "grok-linux-", "grok-windows-"].iter().any(|p| stem.starts_with(p));
+    // `grok login` is a sign-in, such as the ones Rota runs itself.
+    named && p.cmd().get(1).is_none_or(|a| a.to_string_lossy() != "login")
 }
 
 fn ancestors(procs: &HashMap<Pid, Process>, pid: Pid) -> impl Iterator<Item = Pid> + '_ {
@@ -148,7 +177,7 @@ fn app_of(procs: &HashMap<Pid, Process>, pid: Pid) -> String {
 
 /// Shells and launchers between an app and the session it started.
 const PASS_THROUGH: &[&str] = &[
-    "claude", "node", "npm", "npx", "bun", "deno", "sh", "bash", "zsh", "fish", "cmd", "powershell", "pwsh",
+    "claude", "grok", "node", "npm", "npx", "bun", "deno", "sh", "bash", "zsh", "fish", "cmd", "powershell", "pwsh",
     "conhost", "openconsole", "wsl", "wslhost", "login", "sudo", "tmux", "screen",
 ];
 
@@ -224,6 +253,32 @@ mod tests {
         own.config_dir = Some("/home/me/.claude-acc-work".into());
         let switches = [sw(100, "work"), sw(200, "personal")];
         assert_eq!(stale(&[own], &switches, "personal", Path::new("/home/me/.claude")).count, 0);
+    }
+
+    #[test]
+    fn grok_sessions_use_their_own_home_folder() {
+        let mut own = s(150, "Terminal");
+        own.config_dir = Some("/home/me/.grok-work".into());
+        let mut default = s(160, "Terminal");
+        default.config_dir = Some("/home/me/.grok".into());
+        let switches = [sw(100, "grok-a"), sw(200, "grok-b")];
+        let st = stale(&[own, default], &switches, "grok-b", Path::new("/home/me/.grok"));
+        assert_eq!(st.count, 1);
+        assert_eq!(st.account_id.as_deref(), Some("grok-a"));
+    }
+
+    #[test]
+    fn counts_sessions_known_to_be_on_an_account() {
+        let early = s(50, "Terminal");
+        let on_a = s(150, "Terminal");
+        let mut own = s(160, "Terminal");
+        own.config_dir = Some("/home/me/.grok-work".into());
+        let on_b = s(250, "VS Code");
+        let switches = [sw(100, "a"), sw(200, "b")];
+        let all = [early, on_a, own, on_b];
+        assert_eq!(on_account(&all, &switches, "a", Path::new("/home/me/.grok")), 1);
+        assert_eq!(on_account(&all, &switches, "b", Path::new("/home/me/.grok")), 1);
+        assert_eq!(on_account(&all, &switches, "c", Path::new("/home/me/.grok")), 0);
     }
 
     #[test]

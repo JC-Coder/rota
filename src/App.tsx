@@ -2,14 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, LayoutGroup, motion } from "motion/react";
 import { Eye, EyeOff, Plus, Settings2, X } from "lucide-react";
 import { apiPromise, errorText, type RotaApi } from "./api";
-import type { Account, AccountColor, ClaudeStatus, Importable, OldFolder, Settings, SetupIssue, Stale, SyncOutcome } from "./types";
-import { COLORS } from "./types";
-import { BenchRow, Button, OnShift, type ActionHandlers } from "./components";
+import type { Account, AccountColor, Importable, OldFolder, Settings, SetupIssue, Stale, SyncOutcome, Tool, ToolStatus } from "./types";
+import { COLORS, TOOLS, TOOL_LABEL } from "./types";
+import { BenchRow, Button, OnShift, ToolHeading, type ActionHandlers } from "./components";
 import { AddSheet, type Prefill } from "./AddSheet";
 import { SettingsSheet } from "./SettingsSheet";
 import { DetailSheet } from "./DetailSheet";
-import { ClaudeMissing } from "./ClaudeMissing";
-import { HIDDEN, betterAccount, hideAccount, peak, staleText } from "./format";
+import { ToolMissing } from "./ToolMissing";
+import { HIDDEN, betterAccount, hideAccount, peak, sessionName, staleText } from "./format";
 
 interface Toast {
   id: number;
@@ -30,8 +30,9 @@ export default function App() {
   const [issues, setIssues] = useState<SetupIssue[]>([]);
   const [autostart, setAutostart] = useState<boolean | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
-  const [claude, setClaude] = useState<ClaudeStatus | undefined>(undefined);
-  const [showInstall, setShowInstall] = useState(false);
+  const [claude, setClaude] = useState<ToolStatus | undefined>(undefined);
+  const [grok, setGrok] = useState<ToolStatus | undefined>(undefined);
+  const [showInstall, setShowInstall] = useState<Tool | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
   const [liveCollapsed, setLiveCollapsed] = useState(() => {
     try {
@@ -41,12 +42,12 @@ export default function App() {
     }
   });
   const [busy, setBusy] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
+  const [refreshing, setRefreshing] = useState<Tool | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
   const [notice, setNotice] = useState<Extract<SyncOutcome, { kind: "restored" | "unknownLogin" }> | null>(null);
   const [switchedAt, setSwitchedAt] = useState(0);
-  const [stale, setStale] = useState<Stale | null>(null);
-  const [staleDismissed, setStaleDismissed] = useState(false);
+  const [stale, setStale] = useState<Record<Tool, Stale | null>>({ claude: null, grok: null });
+  const [staleDismissed, setStaleDismissed] = useState<Record<Tool, boolean>>({ claude: false, grok: false });
   const [folders, setFolders] = useState<OldFolder[]>([]);
   const [, tick] = useState(0);
   const toastTimer = useRef<number | undefined>(undefined);
@@ -66,7 +67,8 @@ export default function App() {
   }, [showToast]);
 
   const checkStale = useCallback(async (a: RotaApi) => {
-    const st = await a.staleSessions().catch(() => null);
+    const [claude, grok] = await Promise.all(TOOLS.map((t) => a.staleSessions(t).catch(() => null)));
+    const st = { claude, grok };
     setStale(st);
     return st;
   }, []);
@@ -80,16 +82,18 @@ export default function App() {
       a.setupChecks().then(setIssues).catch(() => {});
       a.autostartEnabled().then(setAutostart).catch(() => {});
       a.claudeStatus().then(setClaude).catch(() => setClaude({ path: null }));
+      a.grokStatus().then(setGrok).catch(() => setGrok({ path: null }));
       checkStale(a);
     });
   }, [reload, checkStale]);
 
   // Sessions get restarted outside Rota, so look again now and then while any are left.
+  const anyStale = TOOLS.some((t) => stale[t]?.count);
   useEffect(() => {
-    if (!api || !stale?.count) return;
+    if (!api || !anyStale) return;
     const t = window.setInterval(() => document.visibilityState === "visible" && checkStale(api), 10_000);
     return () => window.clearInterval(t);
-  }, [api, stale?.count, checkStale]);
+  }, [api, anyStale, checkStale]);
 
   useEffect(() => {
     if (setupOpen) api?.oldFolders().then(setFolders).catch(() => {});
@@ -101,16 +105,24 @@ export default function App() {
     else delete root.dataset.theme;
   }, [settings]);
 
-  const checkClaude = async () => {
+  const checkTool = async (tool: Tool) => {
     if (!api) return;
-    const status = await api.claudeStatus();
-    setClaude(status);
+    const status = await (tool === "grok" ? api.grokStatus() : api.claudeStatus());
+    (tool === "grok" ? setGrok : setClaude)(status);
     if (status.path) {
-      setShowInstall(false);
-      showToast({ text: "Found Claude Code. You're all set." });
+      setShowInstall((t) => (t === tool ? null : t));
+      showToast({ text: `Found ${TOOL_LABEL[tool]}. You're all set.` });
     } else {
-      showToast({ text: "Still can't find Claude Code.", tone: "alert" });
+      showToast({ text: `Still can't find ${TOOL_LABEL[tool]}.`, tone: "alert" });
     }
+  };
+
+  const checkAllTools = async () => {
+    if (!api) return;
+    const [c, g] = await Promise.all([api.claudeStatus(), api.grokStatus()]);
+    setClaude(c);
+    setGrok(g);
+    showToast(c.path || g.path ? { text: "Found it. You're all set." } : { text: "Still can't find Claude Code or Grok Build.", tone: "alert" });
   };
 
   // Background updates from the app core.
@@ -146,15 +158,24 @@ export default function App() {
 
   const hidden = settings?.hideDetails ?? false;
   const shown = useMemo(() => (hidden && accounts ? accounts.map(hideAccount) : accounts), [accounts, hidden]);
-  const live = shown?.find((a) => a.isLive) ?? null;
-  const bench = useMemo(() => (shown ?? []).filter((a) => !a.isLive), [shown]);
+  const sections = useMemo(
+    () =>
+      TOOLS.filter((t) => (shown ?? []).some((a) => a.tool === t)).map((tool) => ({
+        tool,
+        live: (shown ?? []).find((a) => a.tool === tool && a.isLive) ?? null,
+        bench: (shown ?? []).filter((a) => a.tool === tool && !a.isLive),
+      })),
+    [shown],
+  );
+  const mixed = sections.length > 1;
+  const switchable = useMemo(() => sections.flatMap((s) => s.bench), [sections]);
 
   const nameOf = (id: string) => shown?.find((a) => a.id === id)?.name;
   const noticeText =
     notice?.kind === "restored"
-      ? `A Claude session still running as ${nameOf(notice.fromId) ?? "another account"} tried to switch back. Rota kept ${nameOf(notice.toId) ?? "your account"}. Restart that session to stop it.`
+      ? `A ${sessionName(shown?.find((a) => a.id === notice.toId)?.tool ?? "claude")} session still running as ${nameOf(notice.fromId) ?? "another account"} tried to switch back. Rota kept ${nameOf(notice.toId) ?? "your account"}. Restart that session to stop it.`
       : notice?.kind === "unknownLogin"
-        ? `Claude Code is now signed in as ${hidden ? HIDDEN : notice.email}, which isn't in Rota. Add it so its login is kept.`
+        ? `${TOOL_LABEL[notice.tool ?? "claude"]} is now signed in as ${hidden ? HIDDEN : notice.email}, which isn't in Rota. Add it so its login is kept.`
         : null;
 
   const toggleHidden = () => {
@@ -170,17 +191,18 @@ export default function App() {
   const switchTo = useCallback(
     async (target: Account) => {
       if (!api || busy) return;
-      const previous = live;
+      const previous = shown?.find((a) => a.tool === target.tool && a.isLive) ?? null;
       setBusy(true);
       try {
         await api.switchTo(target.id);
         setSwitchedAt(Date.now());
-        setStaleDismissed(false);
+        setStaleDismissed((d) => ({ ...d, [target.tool]: false }));
         const [, st] = await Promise.all([reload(api), checkStale(api)]);
-        const n = st?.count ?? 0;
+        const n = st[target.tool]?.count ?? 0;
+        const what = sessionName(target.tool);
         showToast({
           text: n
-            ? `Switched to ${target.name}. Restart ${n === 1 ? "the Claude session" : `the ${n} Claude sessions`} still open from before to use it.`
+            ? `Switched to ${target.name}. Restart ${n === 1 ? `the ${what} session` : `the ${n} ${what} sessions`} still open from before to use it.`
             : `Switched to ${target.name}.`,
           undo: previous
             ? async () => {
@@ -197,7 +219,7 @@ export default function App() {
         setBusy(false);
       }
     },
-    [api, busy, live, reload, showToast, checkStale],
+    [api, busy, shown, reload, showToast, checkStale],
   );
 
   const openAdd = (p: Prefill | null) => {
@@ -241,16 +263,15 @@ export default function App() {
         openAdd(null);
       }
       const n = Number(e.key);
-      if (n >= 1 && n <= 9 && bench[n - 1]) switchTo(bench[n - 1]);
+      if (n >= 1 && n <= 9 && switchable[n - 1]) switchTo(switchable[n - 1]);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [adding, setupOpen, detailId, bench, switchTo]);
+  }, [adding, setupOpen, detailId, switchable, switchTo]);
 
   const nextColor: AccountColor =
     COLORS.find((c) => !(accounts ?? []).some((a) => a.color === c)) ?? COLORS[(accounts?.length ?? 0) % COLORS.length];
 
-  const suggestion = useMemo(() => betterAccount(live, bench), [live, bench]);
 
   return (
     <div className="mx-auto flex min-h-full max-w-xl flex-col px-4 pb-24 pt-5 sm:px-6">
@@ -311,93 +332,112 @@ export default function App() {
         )}
       </AnimatePresence>
 
-      {claude && !claude.path && accounts && accounts.length > 0 && (
-        <div className="mb-4 grid gap-3">
+      {TOOLS.filter((t) => {
+        const status = t === "grok" ? grok : claude;
+        return status && !status.path && (accounts ?? []).some((a) => a.tool === t);
+      }).map((t) => (
+        <div key={t} className="mb-4 grid gap-3">
           <div className="flex items-center gap-3 rounded-xl border border-soon/40 bg-soon/10 px-4 py-3 text-[13px]">
-            <p className="flex-1">Rota can't find Claude Code. Switching still works, but adding accounts and signing in again need it.</p>
-            <button className="font-semibold underline-offset-2 hover:underline" onClick={() => setShowInstall((v) => !v)}>
-              {showInstall ? "Hide" : "How to install"}
+            <p className="flex-1">Rota can't find {TOOL_LABEL[t]}. Switching still works, but adding accounts and signing in again need it.</p>
+            <button className="font-semibold underline-offset-2 hover:underline" onClick={() => setShowInstall((v) => (v === t ? null : t))}>
+              {showInstall === t ? "Hide" : "How to install"}
             </button>
           </div>
-          {showInstall && <ClaudeMissing compact onCheck={checkClaude} />}
+          {showInstall === t && <ToolMissing tools={[t]} compact onCheck={() => checkTool(t)} />}
         </div>
-      )}
+      ))}
 
       {accounts === null ? (
         <Skeleton />
-      ) : accounts.length === 0 && claude && !claude.path ? (
-        <ClaudeMissing onCheck={checkClaude} />
+      ) : accounts.length === 0 && claude && grok && !claude.path && !grok.path ? (
+        <ToolMissing tools={TOOLS} onCheck={checkAllTools} />
       ) : accounts.length === 0 ? (
-        <Empty importable={importable} hidden={hidden} onAdd={() => openAdd(null)} onAddFound={(i) => openAdd({ name: i.suggestedName, email: i.email, current: i.current })} />
+        <Empty
+          importable={importable}
+          hidden={hidden}
+          mixed={!!grok?.path || importable.some((i) => i.tool === "grok")}
+          onAdd={() => openAdd(null)}
+          onAddFound={(i) => openAdd({ name: i.suggestedName, email: i.email, current: i.current, tool: i.tool })}
+        />
       ) : (
         <LayoutGroup>
-          {live ? (
-            <OnShift
-              account={live}
-              onOpen={() => setDetailId(live.id)}
-              collapsed={liveCollapsed}
-              onToggle={() =>
-                setLiveCollapsed((c) => {
-                  try {
-                    localStorage.setItem(COLLAPSED_KEY, c ? "0" : "1");
-                  } catch {
-                    // Not remembered; the card still toggles.
-                  }
-                  return !c;
-                })
-              }
-              refreshing={refreshing}
-              switchedAt={switchedAt}
-              onRefresh={async () => {
-                if (!api) return;
-                setRefreshing(true);
-                await api.refreshUsage(live.id).catch((e) => showToast({ text: errorText(e), tone: "alert" }));
-                await reload(api);
-                setRefreshing(false);
-              }}
-            />
-          ) : (
-            <div className="rounded-2xl border border-dashed border-line p-5 text-[13px] text-muted">
-              No account is in use right now. Pick one below and Claude Code will use it everywhere.
-            </div>
-          )}
+          {sections.map(({ tool, live, bench }, idx) => {
+            const toolStale = stale[tool];
+            const suggestion = betterAccount(live, bench);
+            const offset = sections.slice(0, idx).reduce((n, s) => n + s.bench.length, 0);
+            return (
+              <section key={tool} className={idx > 0 ? "mt-9" : undefined}>
+                {mixed && <ToolHeading>{TOOL_LABEL[tool]}</ToolHeading>}
+                {live ? (
+                  <OnShift
+                    account={live}
+                    onOpen={() => setDetailId(live.id)}
+                    collapsed={liveCollapsed}
+                    onToggle={() =>
+                      setLiveCollapsed((c) => {
+                        try {
+                          localStorage.setItem(COLLAPSED_KEY, c ? "0" : "1");
+                        } catch {
+                          // Not remembered; the card still toggles.
+                        }
+                        return !c;
+                      })
+                    }
+                    refreshing={refreshing === tool}
+                    switchedAt={switchedAt}
+                    onRefresh={async () => {
+                      if (!api) return;
+                      setRefreshing(tool);
+                      await api.refreshUsage(live.id).catch((e) => showToast({ text: errorText(e), tone: "alert" }));
+                      await reload(api);
+                      setRefreshing(null);
+                    }}
+                  />
+                ) : (
+                  <div className="rounded-2xl border border-dashed border-line p-5 text-[13px] text-muted">
+                    No account is in use right now. Pick one below and {TOOL_LABEL[tool]} will use it everywhere.
+                  </div>
+                )}
 
-          <AnimatePresence>
-            {live && stale && stale.count > 0 && !staleDismissed && (
-              <motion.div
-                initial={{ opacity: 0, y: -4 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                className="mt-3 flex items-start gap-3 rounded-xl border border-line bg-surface px-4 py-3 text-[13px]"
-                role="status"
-              >
-                <p className="flex-1">{staleText(stale, live, nameOf)}</p>
-                <button onClick={() => setStaleDismissed(true)} aria-label="Hide until the next switch" title="Hide until the next switch" className="text-muted hover:text-ink">
-                  <X size={15} />
-                </button>
-              </motion.div>
-            )}
-          </AnimatePresence>
+                <AnimatePresence>
+                  {live && toolStale && toolStale.count > 0 && !staleDismissed[tool] && (
+                    <motion.div
+                      initial={{ opacity: 0, y: -4 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -4 }}
+                      className="mt-3 flex items-start gap-3 rounded-xl border border-line bg-surface px-4 py-3 text-[13px]"
+                      role="status"
+                    >
+                      <p className="flex-1">{staleText(toolStale, live, nameOf)}</p>
+                      <button onClick={() => setStaleDismissed((d) => ({ ...d, [tool]: true }))} aria-label="Hide until the next switch" title="Hide until the next switch" className="text-muted hover:text-ink">
+                        <X size={15} />
+                      </button>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
 
-          {suggestion && live && (
-            <div data-color={suggestion.color} className="mt-3 flex items-center gap-3 rounded-xl bg-acc-soft px-4 py-3 text-[13px]">
-              <p className="flex-1">
-                {live.name} is at {Math.round(peak(live))}%. {suggestion.name} has more room.
-              </p>
-              <Button variant="outline" onClick={() => switchTo(suggestion)}>Switch to {suggestion.name}</Button>
-            </div>
-          )}
+                {suggestion && live && (
+                  <div data-color={suggestion.color} className="mt-3 flex items-center gap-3 rounded-xl bg-acc-soft px-4 py-3 text-[13px]">
+                    <p className="flex-1">
+                      {live.name} is at {Math.round(peak(live))}%. {suggestion.name} has more room.
+                    </p>
+                    <Button variant="outline" onClick={() => switchTo(suggestion)}>Switch to {suggestion.name}</Button>
+                  </div>
+                )}
 
-          {bench.length > 0 && (
-            <>
-              <h2 className="mb-2 mt-7 px-1 text-[13px] font-semibold text-muted">Ready to switch</h2>
-              <ul className="grid gap-1.5">
-                {bench.map((a, i) => (
-                  <BenchRow key={a.id} account={a} index={i} h={handlers} busy={busy} onSwitch={() => switchTo(a)} onOpen={() => setDetailId(a.id)} />
-                ))}
-              </ul>
-            </>
-          )}
+                {bench.length > 0 && (
+                  <>
+                    <h2 className="mb-2 mt-7 px-1 text-[13px] font-semibold text-muted">Ready to switch</h2>
+                    <ul className="grid gap-1.5">
+                      {bench.map((a, i) => (
+                        <BenchRow key={a.id} account={a} index={offset + i} h={handlers} busy={busy} onSwitch={() => switchTo(a)} onOpen={() => setDetailId(a.id)} />
+                      ))}
+                    </ul>
+                  </>
+                )}
+              </section>
+            );
+          })}
         </LayoutGroup>
       )}
 
@@ -406,13 +446,16 @@ export default function App() {
         onOpenChange={setAdding}
         defaultColor={nextColor}
         prefill={prefill}
+        status={{ claude, grok }}
+        withAccounts={TOOLS.filter((t) => (accounts ?? []).some((a) => a.tool === t))}
+        onCheckTool={checkTool}
         onCancel={() => api?.cancelSignIn()}
-        onSignIn={async (name, color, email) => {
+        onSignIn={async (tool, name, color, email) => {
           if (!api) return;
           try {
-            const a = prefill?.current ? await api.importCurrent(name, color) : await api.addAccount(name, color, email);
+            const a = prefill?.current ? await api.importCurrent(tool, name, color) : await api.addAccount(tool, name, color, email);
             await reload(api);
-            setImportable((l) => l.filter((x) => x.email.toLowerCase() !== a.email.toLowerCase()));
+            setImportable((l) => l.filter((x) => x.tool !== a.tool || x.email.toLowerCase() !== a.email.toLowerCase()));
             const s = hidden ? hideAccount(a) : a;
             showToast({ text: `Added ${s.name} (${s.email}).` });
           } catch (e) {
@@ -454,6 +497,7 @@ export default function App() {
           });
         }}
         claudePath={claude === undefined ? undefined : claude.path}
+        grokPath={grok?.path}
         issues={issues}
         autostart={autostart}
         onAutostart={async (on) => {
@@ -472,7 +516,7 @@ export default function App() {
           setFolders(await api.oldFolders().catch(() => folders.filter((f) => f.path !== path)));
           api.findImportable().then(setImportable).catch(() => {});
         }}
-        importable={importable.filter((i) => !(accounts ?? []).some((a) => a.email.toLowerCase() === i.email.toLowerCase()))}
+        importable={importable.filter((i) => !(accounts ?? []).some((a) => a.tool === i.tool && a.email.toLowerCase() === i.email.toLowerCase()))}
         onFix={async (id) => {
           if (!api) return;
           await api.fixSetup(id).catch((e) => {
@@ -482,7 +526,7 @@ export default function App() {
         }}
         onAddFound={(i) => {
           setSetupOpen(false);
-          openAdd({ name: i.suggestedName, email: i.email, current: i.current });
+          openAdd({ name: i.suggestedName, email: i.email, current: i.current, tool: i.tool });
         }}
       />
 
@@ -532,13 +576,15 @@ function Skeleton() {
   );
 }
 
-function Empty({ importable, hidden, onAdd, onAddFound }: { importable: Importable[]; hidden: boolean; onAdd(): void; onAddFound(i: Importable): void }) {
+function Empty({ importable, hidden, mixed, onAdd, onAddFound }: { importable: Importable[]; hidden: boolean; mixed: boolean; onAdd(): void; onAddFound(i: Importable): void }) {
   return (
     <div className="grid gap-5 rounded-2xl border border-line bg-surface p-6">
       <div>
-        <h2 className="text-lg font-bold tracking-tight">Add your first Claude account</h2>
+        <h2 className="text-lg font-bold tracking-tight">{mixed ? "Add your first account" : "Add your first Claude account"}</h2>
         <p className="mt-1 text-[13px] text-muted">
-          Rota keeps a login for each account and switches the one Claude Code uses, in the terminal, VS Code and T3 Code alike.
+          {mixed
+            ? "Rota keeps a login for each account and switches the one Claude Code or Grok Build uses, in the terminal, VS Code and T3 Code alike."
+            : "Rota keeps a login for each account and switches the one Claude Code uses, in the terminal, VS Code and T3 Code alike."}{" "}
           Your history, skills and settings stay shared.
         </p>
       </div>
@@ -550,7 +596,10 @@ function Empty({ importable, hidden, onAdd, onAddFound }: { importable: Importab
             <div key={i.path} className="flex items-center gap-3 rounded-xl bg-sunken px-3 py-2.5">
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm font-semibold">{hidden ? HIDDEN : i.email}</span>
-                <span className="block truncate text-xs text-muted">{i.current ? "In use now · no sign-in needed" : i.path}</span>
+                <span className="block truncate text-xs text-muted">
+                  {mixed ? `${TOOL_LABEL[i.tool]} · ` : ""}
+                  {i.current ? "In use now · no sign-in needed" : i.path}
+                </span>
               </span>
               <Button variant="outline" onClick={() => onAddFound(i)}>Add</Button>
             </div>

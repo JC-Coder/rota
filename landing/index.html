@@ -3,16 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Rota — Switch Claude Code accounts in one click</title>
-<meta name="description" content="Hit a rate limit, switch accounts in one click, and keep coding. Rota swaps only the login inside ~/.claude so your history, skills, and settings never move.">
+<title>Rota — Switch Claude Code and Grok Build accounts in one click</title>
+<meta name="description" content="Hit a usage limit, switch accounts in one click, and keep coding. Rota swaps only the login Claude Code or Grok Build uses, so your history, skills, and settings never move. Free and open source.">
 <meta name="theme-color" content="#0b0c0e">
 <meta name="color-scheme" content="dark">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="assets/favicon-32.png" type="image/png" sizes="32x32">
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
 <meta property="og:type" content="website">
-<meta property="og:title" content="Rota — Switch Claude Code accounts in one click">
-<meta property="og:description" content="Hit a rate limit, switch accounts in one click, and keep coding. Your history, skills, and settings stay put.">
+<meta property="og:title" content="Rota — Switch Claude Code and Grok Build accounts in one click">
+<meta property="og:description" content="Hit a usage limit, switch accounts in one click, and keep coding. Your history, skills, and settings stay put.">
 <meta property="og:image" content="https://github.com/JC-Coder/rota/raw/main/landing/assets/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
@@ -378,6 +378,8 @@ body {
   padding: 24px 0 36px;
   font-size: 13px; color: var(--faint);
 }
+.faq a, .footer a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line-strong); }
+.faq a:hover, .footer a:hover { text-decoration-color: currentColor; }
 .footer-in {
   display: flex; flex-direction: column; gap: 14px;
 }
@@ -399,7 +401,7 @@ body {
       <a class="nav-link hide-sm" href="#how">How it works</a>
       <a class="nav-link hide-sm" href="#security">Security</a>
       <a class="nav-link hide-sm" href="#faq">FAQ</a>
-      <a class="btn btn-primary btn-sm" href="https://github.com/JC-Coder/rota/releases/latest">Download</a>
+      <a class="btn btn-primary btn-sm" href="https://github.com/JC-Coder/rota">GitHub</a>
     </nav>
   </div>
 </header>
@@ -407,16 +409,16 @@ body {
 <main id="main">
   <section class="wrap hero" aria-labelledby="hero-h">
     <div class="hero-top">
-      <h1 id="hero-h" class="h1">Hit a Claude limit. Switch accounts. Keep coding.</h1>
-      <p class="hero-sub">Rota sits in your menu bar and swaps your active Claude Code login in one click. Your history, skills, MCP servers, and settings stay untouched in <code class="mono">~/.claude</code>.</p>
+      <h1 id="hero-h" class="h1">Hit a limit. Switch accounts. Keep coding.</h1>
+      <p class="hero-sub">Rota sits in your menu bar and swaps the login Claude Code or Grok Build uses in one click. Your history, skills, MCP servers, and settings stay right where they are.</p>
       <div class="hero-actions">
-        <a class="btn btn-primary" href="https://github.com/JC-Coder/rota/releases/latest">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>
-          Download for macOS
+        <a class="btn btn-primary" href="https://github.com/JC-Coder/rota">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.87-1.37-3.87-1.37-.53-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.15.08 1.76 1.19 1.76 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.41-2.69 5.39-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+          Get Rota on GitHub
         </a>
-        <a class="btn btn-secondary" href="https://github.com/JC-Coder/rota/releases/latest">Download for Windows</a>
+        <a class="btn btn-secondary" href="https://github.com/JC-Coder/rota#install">Build it in a few minutes</a>
       </div>
-      <p class="hero-meta">v0.1.0 · Built in Rust · Claude Code today, Codex next</p>
+      <p class="hero-meta">v0.1.0 · Free and open source (MIT) · Built in Rust · macOS and Windows</p>
     </div>
 
     <div class="demo-frame" aria-label="Interactive Rota demo">
@@ -447,12 +449,12 @@ body {
   <section id="how" class="sec" aria-labelledby="how-h">
     <div class="wrap split">
       <div>
-        <h2 id="how-h" class="h2">One <code class="mono" style="font-size:0.88em">~/.claude</code> folder. Multiple logins.</h2>
-        <p class="sub">Splitting accounts with <code class="mono">CLAUDE_CONFIG_DIR</code> fractures your history, skills, and editor extensions. Rota leaves your default folder alone and swaps only the active credential.</p>
+        <h2 id="how-h" class="h2">One folder. Many logins.</h2>
+        <p class="sub">A separate <code class="mono">CLAUDE_CONFIG_DIR</code> or <code class="mono">GROK_HOME</code> per account splits your history, skills, and editor setup. Rota keeps the default folder and swaps only the login inside it.</p>
         <ul class="list">
-          <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>The CLI, VS Code extension, and T3 Code follow automatically.</li>
+          <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Claude Code&rsquo;s CLI, VS Code extension, and T3 Code follow automatically.</li>
+          <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Grok Build swaps just its session login. Your xAI API key stays put.</li>
           <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>MCP logins (Slack, GitHub, Linear) stay connected across switches.</li>
-          <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Imports existing per-account folders without deleting them.</li>
         </ul>
       </div>
       <div class="box" aria-hidden="true">
@@ -472,10 +474,10 @@ body {
     <div class="wrap split rev">
       <div>
         <h2 id="usage-h" class="h2">See who has headroom before you stall.</h2>
-        <p class="sub">Track 5-hour session and weekly usage across every account with live reset countdowns. When your current account gets close to a cap, Rota points you to the one with the most room.</p>
+        <p class="sub">Track Claude Code&rsquo;s 5-hour and weekly limits and Grok Build&rsquo;s usage allowance across every account, with live reset countdowns. When your current account gets close to a cap, Rota points you to the one with the most room.</p>
         <ul class="list">
           <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Configurable warning thresholds so you switch before a mid-task block.</li>
-          <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Early heads-up when an account's session token is due for re-auth.</li>
+          <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Early heads-up when an account&rsquo;s login is due for a fresh sign-in.</li>
         </ul>
       </div>
       <div class="box" aria-hidden="true">
@@ -491,8 +493,8 @@ body {
   <section id="security" class="sec" aria-labelledby="sec-h">
     <div class="wrap cols-2">
       <div>
-        <h2 id="sec-h" class="h3">Atomic swaps in your OS Keychain.</h2>
-        <p class="p-sm">Credentials stay in macOS Keychain or Windows Credential Manager. They never enter the webview—Rota's Rust core handles every read, write, and verification.</p>
+        <h2 id="sec-h" class="h3">Careful swaps, keys in your OS keychain.</h2>
+        <p class="p-sm">Saved logins stay in macOS Keychain or Windows Credential Manager. They never enter the webview. Rota&rsquo;s Rust core handles every read, write, and check, and it waits for Grok Build&rsquo;s own file lock so a renewal in progress is never overwritten.</p>
         <div class="steps">
           <div class="step-row"><span class="step-num">1</span>Save the outgoing account's latest refreshed token</div>
           <div class="step-row"><span class="step-num">2</span>Write the target account's login in a single atomic step</div>
@@ -503,27 +505,27 @@ body {
         <h2 class="h3">Keyboard-first, from any app.</h2>
         <p class="p-sm">Trigger Rota with your global shortcut, tap <code class="mono">1</code>–<code class="mono">9</code> to switch, and go right back to your editor. Hit Undo if you picked the wrong one.</p>
         <div class="keys-bar" id="keypad" role="group" aria-label="Quick switch keys"></div>
-        <p class="p-sm" style="font-size:13px;color:var(--faint);margin-top:14px">New accounts always sign in through Claude Code's own official login flow.</p>
+        <p class="p-sm" style="font-size:13px;color:var(--faint);margin-top:14px">New accounts always sign in through the tool&rsquo;s own official login: <code class="mono">claude auth login</code> or <code class="mono">grok login</code>.</p>
       </div>
     </div>
   </section>
 
   <section class="sec" aria-labelledby="agents-h">
     <div class="wrap">
-      <h2 id="agents-h" class="h2">Built for Claude Code. Ready for what's next.</h2>
-      <p class="sub">The same shared-config, one-click login swap applies to every coding agent with accounts and rate limits.</p>
+      <h2 id="agents-h" class="h2">Built for the agents you already use.</h2>
+      <p class="sub">The same keep-the-folder, swap-the-login approach works for any coding agent with accounts and usage limits.</p>
       <div class="agents-row">
         <div class="agent-item">
           <div><b>Claude Code</b><span>CLI, VS Code &amp; T3 Code</span></div>
           <span class="status-tag live">Available</span>
         </div>
         <div class="agent-item">
-          <div><b>Codex</b><span>Same one-click switch</span></div>
-          <span class="status-tag">Next</span>
+          <div><b>Grok Build</b><span>The <code class="mono">grok</code> CLI</span></div>
+          <span class="status-tag live">Available</span>
         </div>
         <div class="agent-item">
-          <div><b>More agents</b><span>As accounts &amp; limits land</span></div>
-          <span class="status-tag">Planned</span>
+          <div><b>Codex</b><span>Same one-click switch</span></div>
+          <span class="status-tag">Next</span>
         </div>
       </div>
     </div>
@@ -538,6 +540,10 @@ body {
           <p>No. Rota stores each account's credentials in your system keychain and swaps the active one in place. Removing an account from Rota never signs it out elsewhere.</p>
         </details>
         <details name="faq">
+          <summary>Which tools does Rota work with?<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></summary>
+          <p>Claude Code (the CLI, the VS Code extension, T3 Code, and anything else that uses <code class="mono">~/.claude</code>) and Grok Build (the <code class="mono">grok</code> CLI, which uses <code class="mono">~/.grok</code>). Accounts for both live side by side in one menu, each with its own meters. Codex is next.</p>
+        </details>
+        <details name="faq">
           <summary>What happens to terminal or editor sessions that are already open?<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></summary>
           <p>Already-running sessions keep their previous account until restarted. Rota shows which apps have older sessions open—in VS Code, a quick Reload Window picks up the new login.</p>
         </details>
@@ -547,11 +553,11 @@ body {
         </details>
         <details name="faq">
           <summary>Where are my credentials stored?<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></summary>
-          <p>Directly in macOS Keychain or Windows Credential Manager. Tokens never pass through the UI layer; the Rust core reads and writes them directly.</p>
+          <p>In macOS Keychain or Windows Credential Manager. Tokens never pass through the UI; the Rust core reads and writes them directly. Rota has no server and sends no analytics, and the code is <a href="https://github.com/JC-Coder/rota">on GitHub</a> to check.</p>
         </details>
         <details name="faq">
-          <summary>Is Rota affiliated with Anthropic or OpenAI?<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></summary>
-          <p>No. Rota is an independent app and is not affiliated with or endorsed by Anthropic, OpenAI, or any other AI provider.</p>
+          <summary>Is Rota affiliated with Anthropic or xAI?<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></summary>
+          <p>No. Rota is an independent open-source project and is not affiliated with or endorsed by Anthropic, xAI, OpenAI, or any other AI provider.</p>
         </details>
       </div>
     </div>
@@ -560,13 +566,13 @@ body {
   <section class="cta-sec" aria-labelledby="cta-h">
     <div class="wrap">
       <h2 id="cta-h" class="h2">Put your accounts on the rota.</h2>
-      <p class="sub">Stop wrestling with config directories every time you hit a 5-hour limit.</p>
+      <p class="sub">Stop juggling config folders every time you hit a limit. Free, open source, and yours to build.</p>
       <div class="hero-actions">
-        <a class="btn btn-primary" href="https://github.com/JC-Coder/rota/releases/latest">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>
-          Download for macOS
+        <a class="btn btn-primary" href="https://github.com/JC-Coder/rota">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.87-1.37-3.87-1.37-.53-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.15.08 1.76 1.19 1.76 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.41-2.69 5.39-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+          Get Rota on GitHub
         </a>
-        <a class="btn btn-secondary" href="https://github.com/JC-Coder/rota/releases/latest">Download for Windows</a>
+        <a class="btn btn-secondary" href="https://github.com/JC-Coder/rota#install">Build it in a few minutes</a>
       </div>
     </div>
   </section>
@@ -574,7 +580,7 @@ body {
 
 <footer class="footer">
   <div class="wrap footer-in">
-    <span>Rota is independent and not affiliated with Anthropic or OpenAI.</span>
+    <span>Rota is independent and not affiliated with Anthropic, xAI, or OpenAI. <a href="https://github.com/JC-Coder/rota">Source on GitHub</a> · MIT license.</span>
     <span>v0.1.0</span>
   </div>
 </footer>

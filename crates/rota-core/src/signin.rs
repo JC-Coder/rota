@@ -41,18 +41,18 @@ pub fn find_claude() -> Option<PathBuf> {
         candidates.push(PathBuf::from("/opt/homebrew/bin/claude"));
         candidates.push(PathBuf::from("/usr/local/bin/claude"));
     }
-    candidates.into_iter().find(|p| p.is_file()).or_else(from_login_shell)
+    candidates.into_iter().find(|p| p.is_file()).or_else(|| from_login_shell("claude"))
 }
 
 /// Apps opened from the Dock or Finder don't get the PATH your terminal sets up (nvm,
-/// npm prefixes, ...), so ask your login shell where `claude` is.
+/// npm prefixes, ...), so ask your login shell where the program is.
 #[cfg(unix)]
-fn from_login_shell() -> Option<PathBuf> {
+pub(crate) fn from_login_shell(program: &str) -> Option<PathBuf> {
     use std::time::{Duration, Instant};
 
     let shell = std::env::var_os("SHELL").unwrap_or_else(|| "/bin/zsh".into());
     let mut child = std::process::Command::new(shell)
-        .args(["-lic", "command -v claude"])
+        .args(["-lic", &format!("command -v {program}")])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -77,7 +77,7 @@ fn from_login_shell() -> Option<PathBuf> {
 }
 
 #[cfg(not(unix))]
-fn from_login_shell() -> Option<PathBuf> {
+pub(crate) fn from_login_shell(_program: &str) -> Option<PathBuf> {
     None
 }
 

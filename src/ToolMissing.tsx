@@ -2,38 +2,50 @@ import { useState } from "react";
 import { Check, Copy, RefreshCw } from "lucide-react";
 import { Button } from "./components";
 import { isMac } from "./shortcut";
+import { TOOL_LABEL, type Tool } from "./types";
 
 const isWindows = /Windows/.test(navigator.userAgent);
 
-const INSTALL: { label: string; command: string }[] = isWindows
-  ? [
-      { label: "In PowerShell", command: "irm https://claude.ai/install.ps1 | iex" },
-      { label: "Or with npm", command: "npm install -g @anthropic-ai/claude-code" },
-    ]
-  : [
-      { label: "In Terminal", command: "curl -fsSL https://claude.ai/install.sh | bash" },
-      ...(isMac ? [{ label: "Or with Homebrew", command: "brew install --cask claude-code" }] : []),
-      { label: "Or with npm", command: "npm install -g @anthropic-ai/claude-code" },
-    ];
+const INSTALL: Record<Tool, { label: string; command: string }[]> = {
+  claude: isWindows
+    ? [
+        { label: "In PowerShell", command: "irm https://claude.ai/install.ps1 | iex" },
+        { label: "Or with npm", command: "npm install -g @anthropic-ai/claude-code" },
+      ]
+    : [
+        { label: "In Terminal", command: "curl -fsSL https://claude.ai/install.sh | bash" },
+        ...(isMac ? [{ label: "Or with Homebrew", command: "brew install --cask claude-code" }] : []),
+        { label: "Or with npm", command: "npm install -g @anthropic-ai/claude-code" },
+      ],
+  grok: isWindows
+    ? [{ label: "In PowerShell", command: "irm https://x.ai/cli/install.ps1 | iex" }]
+    : [{ label: "In Terminal", command: "curl -fsSL https://x.ai/cli/install.sh | bash" }],
+};
 
-/** Shown when Rota can't find the `claude` program it signs in with. */
-export function ClaudeMissing({ onCheck, compact }: { onCheck(): Promise<void>; compact?: boolean }) {
+/** Shown when Rota can't find the program it signs in with. With several tools, each gets its own install steps. */
+export function ToolMissing({ tools, onCheck, compact }: { tools: Tool[]; onCheck(): Promise<void>; compact?: boolean }) {
   const [checking, setChecking] = useState(false);
+  const several = tools.length > 1;
+  const names = tools.map((t) => TOOL_LABEL[t]).join(" or ");
   return (
     <div className="grid gap-5 rounded-2xl border border-line bg-surface p-6">
       {!compact && (
         <div>
-          <h2 className="text-lg font-bold tracking-tight">Install Claude Code first</h2>
+          <h2 className="text-lg font-bold tracking-tight">Install {names} first</h2>
           <p className="mt-1 text-[13px] text-muted">
-            Rota signs in through Claude Code and switches the account it uses. It isn't installed on this computer, or Rota can't find it.
+            Rota signs in through {several ? "the tool" : names} and switches the account it uses.{" "}
+            {several ? "Neither is" : "It isn't"} installed on this computer, or Rota can't find {several ? "them" : "it"}.
           </p>
         </div>
       )}
-      <div className="grid gap-3">
-        {INSTALL.map((i) => (
-          <Command key={i.command} label={i.label} command={i.command} />
-        ))}
-      </div>
+      {tools.map((t) => (
+        <div key={t} className="grid gap-3">
+          {several && <h3 className="text-[13px] font-semibold text-muted">{TOOL_LABEL[t]}</h3>}
+          {INSTALL[t].map((i) => (
+            <Command key={i.command} label={i.label} command={i.command} />
+          ))}
+        </div>
+      ))}
       <div className="flex items-center gap-3">
         <Button
           variant="solid"

@@ -6,10 +6,12 @@ use tokio::sync::Mutex;
 
 use crate::api::Api;
 use crate::error::{Error, Result};
+use crate::grok::api::GrokApi;
+use crate::grok::live::{self as grok_live, GrokPaths};
 use crate::live::{self, ClaudePaths};
 use crate::login;
 use crate::signin::SignIn;
-use crate::store::{Account, Store, StoreData};
+use crate::store::{Account, Store, StoreData, Tool};
 use crate::usage::Usage;
 use crate::vault::Vault;
 
@@ -23,7 +25,7 @@ const EXPIRY_MARGIN_MS: i64 = 60_000;
 pub struct AccountView {
     #[serde(flatten)]
     pub account: Account,
-    /// Claude Code is using this account's login right now.
+    /// The tool is using this account's login right now.
     pub is_live: bool,
 }
 
@@ -38,7 +40,7 @@ pub enum SyncOutcome {
     /// chosen account back.
     Restored { from_id: String, to_id: String },
     /// The live login belongs to an account Rota doesn't know.
-    UnknownLogin { email: String },
+    UnknownLogin { email: String, tool: Tool },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -49,21 +51,27 @@ enum Owner {
     Dead,
 }
 
-pub struct Rota<A: Api> {
-    paths: ClaudePaths,
-    store: Store,
-    vault: Box<dyn Vault>,
-    api: A,
-    lock: Mutex<()>,
+pub struct Rota<A: Api, G: GrokApi> {
+    pub(crate) paths: ClaudePaths,
+    pub(crate) grok_paths: GrokPaths,
+    pub(crate) store: Store,
+    pub(crate) vault: Box<dyn Vault>,
+    pub(crate) api: A,
+    pub(crate) grok_api: G,
+    pub(crate) lock: Mutex<()>,
 }
 
-impl<A: Api> Rota<A> {
-    pub fn new(paths: ClaudePaths, store: Store, vault: Box<dyn Vault>, api: A) -> Self {
-        Self { paths, store, vault, api, lock: Mutex::new(()) }
+impl<A: Api, G: GrokApi> Rota<A, G> {
+    pub fn new(paths: ClaudePaths, grok_paths: GrokPaths, store: Store, vault: Box<dyn Vault>, api: A, grok_api: G) -> Self {
+        Self { paths, grok_paths, store, vault, api, grok_api, lock: Mutex::new(()) }
     }
 
     pub fn paths(&self) -> &ClaudePaths {
         &self.paths
+    }
+
+    pub fn grok_paths(&self) -> &GrokPaths {
+        &self.grok_paths
     }
 
     pub fn store(&self) -> &Store {
@@ -75,15 +83,29 @@ impl<A: Api> Rota<A> {
         &self.api
     }
 
+    #[cfg(test)]
+    pub(crate) fn grok_api_for_tests(&self) -> &G {
+        &self.grok_api
+    }
+
     pub fn list(&self) -> Result<Vec<AccountView>> {
         let data = self.store.load()?;
         let has_login = live::read_login(&self.paths)?.is_some();
         let live_uuid = live::read_oauth_account(&self.paths)?.and_then(|a| uuid_of(&a));
+        // A broken Grok login file must not hide the Claude accounts.
+        let grok_live = grok_live::live_user(&self.grok_paths).unwrap_or_else(|e| {
+            eprintln!("rota: can't read the Grok Build login: {e}");
+            None
+        });
         Ok(data
             .accounts
             .into_iter()
             .map(|account| {
-                let is_live = has_login && live_uuid.as_deref() == Some(account.account_uuid.as_str());
+                let live_id = match account.tool {
+                    Tool::Claude => live_uuid.as_deref().filter(|_| has_login),
+                    Tool::Grok => grok_live.as_deref(),
+                };
+                let is_live = live_id == Some(account.account_uuid.as_str());
                 AccountView { account, is_live }
             })
             .collect())
@@ -105,7 +127,7 @@ impl<A: Api> Rota<A> {
         let _g = self.lock.lock().await;
         let mut data = self.store.load()?;
         let uuid = uuid_of(&s.oauth_account).ok_or_else(|| Error::LoginFailed("sign-in had no account id".into()))?;
-        if let Some(existing) = data.by_uuid(&uuid) {
+        if let Some(existing) = data.by_uuid(Tool::Claude, &uuid) {
             return Err(Error::DuplicateAccount(existing.name.clone()));
         }
         let account = new_account(name, color, &uuid, &s.login, &s.oauth_account);
@@ -183,11 +205,14 @@ impl<A: Api> Rota<A> {
     pub async fn remove(&self, id: &str) -> Result<()> {
         let _g = self.lock.lock().await;
         let mut data = self.store.load()?;
-        data.get(id)?;
+        let tool = data.get(id)?.tool;
         self.vault.delete(id)?;
         data.accounts.retain(|a| a.id != id);
-        if data.active_id.as_deref() == Some(id) {
-            data.active_id = None;
+        if data.active_id(tool) == Some(id) {
+            data.set_active(tool, None);
+        }
+        if tool == Tool::Grok {
+            data.switches.retain(|w| w.id != id);
         }
         self.store.save(&data)
     }
@@ -196,6 +221,9 @@ impl<A: Api> Rota<A> {
 
     /// Make `id` the live account for every app that uses the default Claude folder.
     pub async fn switch(&self, id: &str) -> Result<Account> {
+        if self.store.load()?.get(id)?.tool == Tool::Grok {
+            return self.grok_switch(id).await;
+        }
         let _g = self.lock.lock().await;
         let mut data = self.store.load()?;
         let target = data.get(id)?.clone();
@@ -216,7 +244,7 @@ impl<A: Api> Rota<A> {
                         return Ok(target);
                     }
                 }
-                (Owner::Unknown { email }, _) => return Err(Error::UnknownLiveLogin { email }),
+                (Owner::Unknown { email }, _) => return Err(Error::UnknownLiveLogin { email, tool: Tool::Claude }),
                 (Owner::Dead, _) => {}
             }
         }
@@ -238,7 +266,7 @@ impl<A: Api> Rota<A> {
         let (owner, changed) = self.identify(&data, &live_login).await?;
         let owner = match owner {
             Owner::Known(o) => o,
-            Owner::Unknown { email } => return Ok(SyncOutcome::UnknownLogin { email }),
+            Owner::Unknown { email } => return Ok(SyncOutcome::UnknownLogin { email, tool: Tool::Claude }),
             Owner::Dead => return Ok(SyncOutcome::Unchanged),
         };
         if changed {
@@ -283,6 +311,9 @@ impl<A: Api> Rota<A> {
     /// Current usage for one account. Uses the live short key for the live account and
     /// never renews it (Claude Code owns that one). Idle accounts are renewed if needed.
     pub async fn usage(&self, id: &str) -> Result<Usage> {
+        if self.store.load()?.get(id)?.tool == Tool::Grok {
+            return self.grok_usage(id).await;
+        }
         let token = {
             let _g = self.lock.lock().await;
             let mut data = self.store.load()?;
@@ -337,13 +368,16 @@ impl<A: Api> Rota<A> {
     }
 
     fn live_owner_is(&self, acct: &Account) -> Result<bool> {
+        if acct.tool != Tool::Claude {
+            return Ok(false);
+        }
         let live_uuid = live::read_oauth_account(&self.paths)?.and_then(|a| uuid_of(&a));
         Ok(live_uuid.as_deref() == Some(acct.account_uuid.as_str()) && live::read_login(&self.paths)?.is_some())
     }
 
     /// Whose login is this, and is it newer than what we saved?
     async fn identify(&self, data: &StoreData, live_login: &Value) -> Result<(Owner, bool)> {
-        for a in &data.accounts {
+        for a in data.accounts.iter().filter(|a| a.tool == Tool::Claude) {
             if self.saved_login(&a.id)?.is_some_and(|s| login::same_login(&s, live_login)) {
                 return Ok((Owner::Known(a.id.clone()), false));
             }
@@ -356,7 +390,7 @@ impl<A: Api> Rota<A> {
         {
             match self.api.profile(token).await {
                 Ok(p) => {
-                    return Ok(match data.by_uuid(&p.account.uuid) {
+                    return Ok(match data.by_uuid(Tool::Claude, &p.account.uuid) {
                         Some(a) => (Owner::Known(a.id.clone()), true),
                         None => (Owner::Unknown { email: p.account.email }, true),
                     });
@@ -371,7 +405,7 @@ impl<A: Api> Rota<A> {
         }
         let acct = live::read_oauth_account(&self.paths)?;
         let uuid = acct.as_ref().and_then(uuid_of);
-        Ok(match uuid.as_deref().and_then(|u| data.by_uuid(u)) {
+        Ok(match uuid.as_deref().and_then(|u| data.by_uuid(Tool::Claude, u)) {
             Some(a) => (Owner::Known(a.id.clone()), true),
             None => (
                 Owner::Unknown { email: acct.as_ref().and_then(email_of).unwrap_or_else(|| "unknown".into()) },
@@ -420,6 +454,7 @@ fn new_account(name: &str, color: &str, uuid: &str, l: &Value, oauth_account: &V
     let name = if name.trim().is_empty() { email.split('@').next().unwrap_or("Account").to_string() } else { name.trim().into() };
     Account {
         id: uuid::Uuid::new_v4().to_string(),
+        tool: Tool::Claude,
         name,
         color: color.into(),
         account_uuid: uuid.into(),

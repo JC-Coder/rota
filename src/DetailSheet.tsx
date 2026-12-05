@@ -2,9 +2,9 @@ import { useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { AnimatePresence, motion } from "motion/react";
 import { Check, Copy, RefreshCw, X } from "lucide-react";
-import type { Account, UsageLimit } from "./types";
+import { TOOL_LABEL, type Account, type UsageLimit } from "./types";
 import { Actions, Avatar, Button, HealthLine, Meter, type ActionHandlers } from "./components";
-import { dateText, groupLabel, loginHealth, updatedText } from "./format";
+import { dateText, groupLabel, loginHealth, noMeterText, updatedText } from "./format";
 
 /** Everything about one account: full usage, identity, login and actions. */
 export function DetailSheet({ account, onClose, h, onSwitch, onRefresh, busy }: {
@@ -51,6 +51,7 @@ function Body({ account: a, h, onSwitch, onRefresh, busy }: {
 }) {
   const [refreshing, setRefreshing] = useState(false);
   const health = loginHealth(a);
+  const grok = a.tool === "grok";
   const usage = a.lastUsage;
   const groups = groupBy(usage?.limits ?? []);
   // "Session / This session" says the same thing twice; headings only help when a group has several limits.
@@ -103,13 +104,17 @@ function Body({ account: a, h, onSwitch, onRefresh, busy }: {
               </div>
             ))
           ) : (
-            <p className="text-[13px] text-muted">No usage yet. Rota checks it in the background, or press Check now.</p>
+            <p className="text-[13px] text-muted">
+              {grok && usage ? noMeterText(a) : "No usage yet. Rota checks it in the background, or press Check now."}
+            </p>
           )}
           {usage && (
             <p className="text-xs text-muted">
-              {usage.extraUsageEnabled
-                ? "Extra usage is on: Claude keeps working past these limits and bills the overage."
-                : "Extra usage is off: Claude stops at these limits until they reset."}
+              {grok
+                ? `Pay as you go: ${usage.extraUsageEnabled ? "on" : "off"}`
+                : usage.extraUsageEnabled
+                  ? "Extra usage is on: Claude keeps working past these limits and bills the overage."
+                  : "Extra usage is off: Claude stops at these limits until they reset."}
             </p>
           )}
         </section>
@@ -117,8 +122,9 @@ function Body({ account: a, h, onSwitch, onRefresh, busy }: {
         <section className="grid gap-2">
           <h3 className="text-[13px] font-semibold text-muted">Account</h3>
           <dl className="grid gap-2 text-[13px]">
+            <Field label="Tool" value={TOOL_LABEL[a.tool]} />
             <Field label="Email" value={a.email} />
-            {a.orgName && <Field label="Organization" value={a.orgName} />}
+            {a.orgName && <Field label={grok ? "Team" : "Organization"} value={a.orgName} />}
             {a.plan && <Field label="Plan" value={a.plan} />}
             <Field label="Account ID" value={a.accountUuid} copy />
           </dl>

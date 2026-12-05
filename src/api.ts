@@ -1,10 +1,10 @@
-import type { Account, AccountColor, ClaudeStatus, Importable, OldFolder, Settings, SetupIssue, Stale, SyncOutcome } from "./types";
+import type { Account, AccountColor, Importable, OldFolder, Settings, SetupIssue, Stale, SyncOutcome, Tool, ToolStatus } from "./types";
 
 export interface RotaApi {
   list(): Promise<Account[]>;
   switchTo(id: string): Promise<Account>;
-  addAccount(name: string, color: AccountColor, email: string): Promise<Account>;
-  importCurrent(name: string, color: AccountColor): Promise<Account>;
+  addAccount(tool: Tool, name: string, color: AccountColor, email: string): Promise<Account>;
+  importCurrent(tool: Tool, name: string, color: AccountColor): Promise<Account>;
   cancelSignIn(): Promise<void>;
   relink(id: string): Promise<Account>;
   update(id: string, name?: string, color?: AccountColor): Promise<Account>;
@@ -16,12 +16,13 @@ export interface RotaApi {
   fixSetup(id: string): Promise<void>;
   autostartEnabled(): Promise<boolean>;
   setAutostart(on: boolean): Promise<void>;
-  claudeStatus(): Promise<ClaudeStatus>;
+  claudeStatus(): Promise<ToolStatus>;
+  grokStatus(): Promise<ToolStatus>;
   getSettings(): Promise<Settings>;
   /** Resolves with the settings as saved (values kept in range). */
   saveSettings(s: Settings): Promise<Settings>;
   testNotification(): Promise<void>;
-  staleSessions(): Promise<Stale>;
+  staleSessions(tool: Tool): Promise<Stale>;
   oldFolders(): Promise<OldFolder[]>;
   trashFolder(path: string): Promise<void>;
   /** Show the main window, optionally at "settings" or "account:<id>". */
@@ -58,8 +59,8 @@ async function tauriApi(): Promise<RotaApi> {
   return {
     list: () => invoke("list_accounts"),
     switchTo: (id) => invoke("switch_account", { id }),
-    addAccount: (name, color, email) => invoke("add_account", { name, color, email }),
-    importCurrent: (name, color) => invoke("import_current", { name, color }),
+    addAccount: (tool, name, color, email) => invoke("add_account", { tool, name, color, email }),
+    importCurrent: (tool, name, color) => invoke("import_current", { tool, name, color }),
     cancelSignIn: () => invoke("cancel_sign_in"),
     relink: (id) => invoke("relink_account", { id }),
     update: (id, name, color) => invoke("update_account", { id, name, color }),
@@ -71,10 +72,11 @@ async function tauriApi(): Promise<RotaApi> {
     autostartEnabled: () => invoke("autostart_enabled"),
     setAutostart: (on) => invoke("set_autostart", { on }),
     claudeStatus: () => invoke("claude_status"),
+    grokStatus: () => invoke("grok_status"),
     getSettings: () => invoke("get_settings"),
     saveSettings: (settings) => invoke("save_settings", { settings }),
     testNotification: () => invoke("test_notification"),
-    staleSessions: () => invoke("stale_sessions"),
+    staleSessions: (tool) => invoke("stale_sessions", { tool }),
     oldFolders: () => invoke("old_folders"),
     trashFolder: (path) => invoke("trash_folder", { path }),
     openMain: (target) => invoke("open_main", { target }),

@@ -12,8 +12,13 @@ export interface Usage {
   fetchedAt: number;
 }
 
+export type Tool = "claude" | "grok";
+export const TOOLS: Tool[] = ["claude", "grok"];
+export const TOOL_LABEL: Record<Tool, string> = { claude: "Claude Code", grok: "Grok Build" };
+
 export interface Account {
   id: string;
+  tool: Tool;
   name: string;
   color: AccountColor;
   accountUuid: string;
@@ -34,15 +39,16 @@ export interface Importable {
   path: string;
   email: string;
   suggestedName: string;
-  /** The login Claude Code uses now; added as is, without signing in. */
+  /** The login the tool uses now; added as is, without signing in. */
   current: boolean;
+  tool: Tool;
 }
 
 export type SyncOutcome =
   | { kind: "unchanged" }
   | { kind: "saved"; accountId: string }
   | { kind: "restored"; fromId: string; toId: string }
-  | { kind: "unknownLogin"; email: string };
+  | { kind: "unknownLogin"; email: string; tool: Tool };
 
 export interface SetupIssue {
   id: string;
@@ -66,8 +72,8 @@ export interface Settings {
   hideDetails: boolean;
 }
 
-export interface ClaudeStatus {
-  /** Where Claude Code was found, or null when it isn't installed (or can't be found). */
+export interface ToolStatus {
+  /** Where the tool was found, or null when it isn't installed (or can't be found). */
   path: string | null;
 }
 
@@ -76,7 +82,7 @@ export interface AppCount {
   count: number;
 }
 
-/** Claude sessions still on an account other than the one in use. */
+/** Sessions of one tool still on an account other than the one in use. */
 export interface Stale {
   count: number;
   /** The account they're on, when they all share one. */

@@ -1,5 +1,7 @@
 use std::path::PathBuf;
 
+use crate::store::Tool;
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("couldn't read or write {path}: {source}")]
@@ -20,26 +22,35 @@ pub enum Error {
     #[error("{0} has no saved login. Sign in to it again.")]
     NoSavedLogin(String),
 
-    #[error("the current Claude login ({email}) isn't in Rota yet. Add it first so it isn't lost.")]
-    UnknownLiveLogin { email: String },
+    #[error("the current {} login ({email}) isn't in Rota yet. Add it first so it isn't lost.", .tool.label())]
+    UnknownLiveLogin { email: String, tool: Tool },
 
     #[error("you signed in as {got}, but this account is {expected}. Nothing was saved.")]
     WrongAccount { expected: String, got: String },
 
-    #[error("that Claude account is already in Rota as {0:?}")]
+    #[error("that account is already in Rota as {0:?}")]
     DuplicateAccount(String),
 
     #[error("Claude Code isn't installed, or Rota can't find it")]
     ClaudeNotFound,
 
+    #[error("Grok Build isn't installed, or Rota can't find it")]
+    GrokNotFound,
+
+    #[error("Grok Build is renewing its login. Try again in a moment.")]
+    GrokBusy,
+
     #[error("sign-in didn't finish: {0}")]
     LoginFailed(String),
 
-    #[error("Anthropic rejected the login (it may have expired). Sign in again.")]
+    #[error("The login was rejected (it may have expired). Sign in again.")]
     Unauthorized,
 
     #[error("Anthropic request failed: {0}")]
     Api(String),
+
+    #[error("xAI request failed: {0}")]
+    GrokApi(String),
 
     #[error("the switch didn't stick, so nothing was changed: {0}")]
     SwitchVerifyFailed(String),

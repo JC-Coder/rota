@@ -1,11 +1,18 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AppWindow, Power, RefreshCw, Settings2 } from "lucide-react";
 import { apiPromise, errorText, type RotaApi } from "./api";
-import type { Account, Settings, Stale } from "./types";
+import type { Account, Settings, Stale, Tool } from "./types";
+import { TOOLS, TOOL_LABEL } from "./types";
 import { Avatar, Button, Meter } from "./components";
-import { betterAccount, hideAccount, loginHealth, mainLimits, peak, resetText, staleText, updatedText } from "./format";
+import { betterAccount, hideAccount, loginHealth, mainLimits, noMeterText, peak, resetText, staleText, updatedText } from "./format";
 
 const DAY = 86_400_000;
+
+interface Section {
+  tool: Tool;
+  live: Account | null;
+  bench: Account[];
+}
 
 interface Insight {
   text: string;
@@ -18,7 +25,7 @@ export default function Panel() {
   const [api, setApi] = useState<RotaApi | null>(null);
   const [accounts, setAccounts] = useState<Account[] | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
-  const [stale, setStale] = useState<Stale | null>(null);
+  const [stale, setStale] = useState<Record<Tool, Stale | null>>({ claude: null, grok: null });
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -26,14 +33,14 @@ export default function Panel() {
   const root = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async (a: RotaApi) => {
-    const [list, prefs, st] = await Promise.all([
+    const [list, prefs, claude, grok] = await Promise.all([
       a.list().catch(() => null),
       a.getSettings().catch(() => null),
-      a.staleSessions().catch(() => null),
+      ...TOOLS.map((t) => a.staleSessions(t).catch(() => null)),
     ]);
     if (list) setAccounts(list);
     if (prefs) setSettings(prefs);
-    setStale(st);
+    setStale({ claude, grok });
     return list;
   }, []);
 
@@ -60,8 +67,9 @@ export default function Panel() {
       setError(null);
       tick((n) => n + 1);
       const list = await load(api);
-      const live = list?.find((a) => a.isLive);
-      if (live && Date.now() - (live.lastUsage?.fetchedAt ?? 0) > 2 * 60_000) refresh(api, live.id);
+      for (const live of list?.filter((a) => a.isLive) ?? []) {
+        if (Date.now() - (live.lastUsage?.fetchedAt ?? 0) > 2 * 60_000) refresh(api, live.id);
+      }
     });
     return () => {
       offChange();
@@ -88,8 +96,18 @@ export default function Panel() {
 
   const hidden = settings?.hideDetails ?? false;
   const shown = useMemo(() => (hidden && accounts ? accounts.map(hideAccount) : accounts), [accounts, hidden]);
-  const live = shown?.find((a) => a.isLive) ?? null;
-  const bench = useMemo(() => (shown ?? []).filter((a) => !a.isLive), [shown]);
+  const sections = useMemo<Section[]>(
+    () =>
+      TOOLS.filter((t) => (shown ?? []).some((a) => a.tool === t)).map((tool) => ({
+        tool,
+        live: (shown ?? []).find((a) => a.tool === tool && a.isLive) ?? null,
+        bench: (shown ?? []).filter((a) => a.tool === tool && !a.isLive),
+      })),
+    [shown],
+  );
+  const mixed = sections.length > 1;
+  const lives = sections.flatMap((s) => (s.live ? [s.live] : []));
+  const switchable = useMemo(() => sections.flatMap((s) => s.bench), [sections]);
 
   const switchTo = useCallback(async (a: Account) => {
     if (!api || busy) return;
@@ -109,16 +127,33 @@ export default function Panel() {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") api?.closePanel();
       const n = Number(e.key);
-      if (!e.metaKey && !e.ctrlKey && n >= 1 && n <= 9 && bench[n - 1] && loginHealth(bench[n - 1]) !== "expired") switchTo(bench[n - 1]);
+      if (!e.metaKey && !e.ctrlKey && n >= 1 && n <= 9 && switchable[n - 1] && loginHealth(switchable[n - 1]) !== "expired") switchTo(switchable[n - 1]);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [api, bench, switchTo]);
+  }, [api, switchable, switchTo]);
 
   const insight = useMemo(
-    () => pickInsight(live, bench, stale, (id) => shown?.find((a) => a.id === id)?.name, switchTo, (id) => api?.openMain(`account:${id}`)),
-    [live, bench, stale, shown, switchTo, api],
+    () => pickInsight(sections, stale, (id) => shown?.find((a) => a.id === id)?.name, switchTo, (id) => api?.openMain(`account:${id}`)),
+    [sections, stale, shown, switchTo, api],
   );
+
+  const notes = (
+    <>
+      {insight && (
+        <div className={`mx-3 mb-1 flex items-center gap-2 rounded-lg px-3 py-2 text-[12.5px] leading-snug ${insight.tone === "warn" ? "bg-soon/12 text-ink" : "bg-sunken/80"}`} role="status">
+          <p className="flex-1">{insight.text}</p>
+          {insight.action && (
+            <button className="shrink-0 font-bold text-ink underline-offset-2 hover:underline disabled:opacity-50" disabled={busy} onClick={insight.action.run}>
+              {insight.action.label}
+            </button>
+          )}
+        </div>
+      )}
+      {error && <p className="mx-3 mb-1 rounded-lg bg-alert/10 px-3 py-2 text-[12.5px] text-alert" role="alert">{error}</p>}
+    </>
+  );
+  const freshest = lives.map((a) => a.lastUsage?.fetchedAt).filter((t): t is number => t !== undefined);
 
   return (
     <div ref={root} tabIndex={-1} className="panel flex w-[340px] flex-col overflow-hidden">
@@ -135,42 +170,40 @@ export default function Panel() {
         </div>
       ) : (
         <>
-          {live ? <LiveBlock account={live} onOpen={() => api?.openMain(`account:${live.id}`)} /> : (
-            <p className="px-4 pb-2 pt-4 text-[13px] text-muted">No account is in use. Pick one below.</p>
-          )}
+          {mixed && notes}
+          {sections.map(({ tool, live, bench }, idx) => {
+            const offset = sections.slice(0, idx).reduce((n, s) => n + s.bench.length, 0);
+            return (
+              <div key={tool} className={mixed && idx > 0 ? "mt-1 border-t border-line/70" : undefined}>
+                {mixed && <p className="px-4 pt-3 text-[11.5px] font-semibold text-muted">{TOOL_LABEL[tool]}</p>}
+                {live ? <LiveBlock account={live} onOpen={() => api?.openMain(`account:${live.id}`)} /> : (
+                  <p className="px-4 pb-2 pt-4 text-[13px] text-muted">No account is in use. Pick one below.</p>
+                )}
 
-          {insight && (
-            <div className={`mx-3 mb-1 flex items-center gap-2 rounded-lg px-3 py-2 text-[12.5px] leading-snug ${insight.tone === "warn" ? "bg-soon/12 text-ink" : "bg-sunken/80"}`} role="status">
-              <p className="flex-1">{insight.text}</p>
-              {insight.action && (
-                <button className="shrink-0 font-bold text-ink underline-offset-2 hover:underline disabled:opacity-50" disabled={busy} onClick={insight.action.run}>
-                  {insight.action.label}
-                </button>
-              )}
-            </div>
-          )}
+                {!mixed && notes}
 
-          {error && <p className="mx-3 mb-1 rounded-lg bg-alert/10 px-3 py-2 text-[12.5px] text-alert" role="alert">{error}</p>}
-
-          {bench.length > 0 && (
-            <ul className="grid max-h-[300px] gap-0.5 overflow-y-auto px-2 pb-1 pt-1">
-              {bench.map((a, i) => (
-                <BenchItem key={a.id} account={a} index={i} busy={busy} onSwitch={() => switchTo(a)} onOpen={() => api?.openMain(`account:${a.id}`)} />
-              ))}
-            </ul>
-          )}
+                {bench.length > 0 && (
+                  <ul className="grid max-h-[300px] gap-0.5 overflow-y-auto px-2 pb-1 pt-1">
+                    {bench.map((a, i) => (
+                      <BenchItem key={a.id} account={a} index={offset + i} busy={busy} onSwitch={() => switchTo(a)} onOpen={() => api?.openMain(`account:${a.id}`)} />
+                    ))}
+                  </ul>
+                )}
+              </div>
+            );
+          })}
         </>
       )}
 
       <footer className="mt-1 flex items-center gap-1 border-t border-line/70 px-2 py-1.5">
-        {live?.lastUsage ? (
+        {freshest.length > 0 ? (
           <button
             className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1 text-left text-[11.5px] text-muted hover:text-ink"
-            onClick={() => api && live && refresh(api, live.id)}
+            onClick={() => api && lives.forEach((a) => refresh(api, a.id))}
             title="Check usage now"
           >
             <RefreshCw size={12} className={refreshing ? "animate-spin" : ""} />
-            <span className="truncate">{refreshing ? "Checking…" : updatedText(live.lastUsage.fetchedAt)}</span>
+            <span className="truncate">{refreshing ? "Checking…" : updatedText(Math.min(...freshest))}</span>
           </button>
         ) : (
           <span className="flex-1" />
@@ -208,7 +241,9 @@ function LiveBlock({ account, onOpen }: { account: Account; onOpen(): void }) {
           {limits.map((l) => <Meter key={l.kind} limit={l} />)}
         </div>
       ) : (
-        <p className="text-xs text-muted">Usage shows up once Claude Code has renewed this login.</p>
+        <p className="text-xs text-muted">
+          {account.tool === "grok" ? noMeterText(account) : "Usage shows up once Claude Code has renewed this login."}
+        </p>
       )}
     </section>
   );
@@ -252,27 +287,34 @@ function IconButton({ label, onClick, children }: { label: string; onClick(): vo
 
 /** The one thing most worth knowing right now, most urgent first. */
 function pickInsight(
-  live: Account | null,
-  bench: Account[],
-  stale: Stale | null,
+  sections: Section[],
+  stale: Record<Tool, Stale | null>,
   nameOf: (id: string) => string | undefined,
   switchTo: (a: Account) => void,
   open: (id: string) => void,
 ): Insight | null {
-  if (live && stale && stale.count > 0) return { text: staleText(stale, live, nameOf), tone: "warn" };
-  const better = betterAccount(live, bench);
-  if (live && better) {
-    return {
-      text: `${live.name} is at ${Math.round(peak(live))}%. ${better.name} has more room.`,
-      tone: "warn",
-      action: { label: "Switch", run: () => switchTo(better) },
-    };
+  for (const { tool, live } of sections) {
+    const st = stale[tool];
+    if (live && st && st.count > 0) return { text: staleText(st, live, nameOf), tone: "warn" };
   }
-  const session = live && mainLimits(live).find((l) => l.kind === "session");
-  if (live && session && session.percent >= 100) {
-    return { text: `${live.name} has used its whole session. It ${resetText(session.resetsAt)}.`, tone: "warn" };
+  for (const { live, bench } of sections) {
+    const better = betterAccount(live, bench);
+    if (live && better) {
+      return {
+        text: `${live.name} is at ${Math.round(peak(live))}%. ${better.name} has more room.`,
+        tone: "warn",
+        action: { label: "Switch", run: () => switchTo(better) },
+      };
+    }
   }
-  const all = live ? [live, ...bench] : bench;
+  for (const { live } of sections) {
+    const full = live && mainLimits(live).find((l) => l.percent >= 100 && (live.tool === "grok" || l.kind === "session"));
+    if (live && full) {
+      const spent = full.kind === "grok_weekly" ? "week" : full.kind === "grok_monthly" ? "month" : full.kind === "session" ? "session" : "allowance";
+      return { text: `${live.name} has used its whole ${spent}. It ${resetText(full.resetsAt)}.`, tone: "warn" };
+    }
+  }
+  const all = sections.flatMap((s) => (s.live ? [s.live, ...s.bench] : s.bench));
   const expired = all.find((a) => loginHealth(a) === "expired");
   if (expired) {
     return { text: `${expired.name} is signed out.`, tone: "warn", action: { label: "Sign in", run: () => open(expired.id) } };
@@ -286,9 +328,11 @@ function pickInsight(
       action: { label: "Sign in", run: () => open(soon.id) },
     };
   }
-  const roomiest = bench.filter((a) => loginHealth(a) === "good" && a.lastUsage).sort((a, b) => peak(a) - peak(b))[0];
-  if (live && roomiest && peak(roomiest) < peak(live)) {
-    return { text: `If you need to switch, ${roomiest.name} has the most room (${Math.round(peak(roomiest))}% used).`, tone: "info" };
+  for (const { live, bench } of sections) {
+    const roomiest = bench.filter((a) => loginHealth(a) === "good" && a.lastUsage).sort((a, b) => peak(a) - peak(b))[0];
+    if (live && roomiest && peak(roomiest) < peak(live)) {
+      return { text: `If you need to switch, ${roomiest.name} has the most room (${Math.round(peak(roomiest))}% used).`, tone: "info" };
+    }
   }
   return null;
 }

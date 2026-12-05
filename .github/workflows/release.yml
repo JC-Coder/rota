@@ -31,8 +31,10 @@ jobs:
         run: |
           version=${GITHUB_REF_NAME#v}
           sed "s/<version>/$version/g" .github/release-notes.md > "$RUNNER_TEMP/notes.md"
-          gh release create "$GITHUB_REF_NAME" --draft --title "Rota $version" --notes-file "$RUNNER_TEMP/notes.md" --generate-notes
-          id=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"$GITHUB_REF_NAME\") | .id" | head -1)
+          id=$(gh api -X POST "repos/$GITHUB_REPOSITORY/releases" \
+            -f tag_name="$GITHUB_REF_NAME" -f name="Rota $version" -f body="$(cat "$RUNNER_TEMP/notes.md")" \
+            -F draft=true -F generate_release_notes=true --jq .id)
+          test -n "$id"
           echo "id=$id" >> "$GITHUB_OUTPUT"
 
   build:
@@ -103,4 +105,9 @@ jobs:
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          ID: ${{ needs.create.outputs.id }}
+        run: |
+          assets=$(gh api "repos/$GITHUB_REPOSITORY/releases/$ID" --jq '[.assets[].name] | join("\n")')
+          echo "$assets"
+          echo "$assets" | grep -q 'latest.json' || { echo "No latest.json on the release"; exit 1; }
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$ID" -F draft=false -f make_latest=true > /dev/null

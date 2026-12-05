@@ -1,0 +1,101 @@
+import type { Account, AccountColor, ClaudeStatus, Importable, OldFolder, Settings, SetupIssue, Stale, SyncOutcome } from "./types";
+
+export interface RotaApi {
+  list(): Promise<Account[]>;
+  switchTo(id: string): Promise<Account>;
+  addAccount(name: string, color: AccountColor, email: string): Promise<Account>;
+  importCurrent(name: string, color: AccountColor): Promise<Account>;
+  cancelSignIn(): Promise<void>;
+  relink(id: string): Promise<Account>;
+  update(id: string, name?: string, color?: AccountColor): Promise<Account>;
+  remove(id: string): Promise<void>;
+  refreshUsage(id: string): Promise<void>;
+  findImportable(): Promise<Importable[]>;
+  /** Apps that won't follow a switch (pinned to one account's folder). */
+  setupChecks(): Promise<SetupIssue[]>;
+  fixSetup(id: string): Promise<void>;
+  autostartEnabled(): Promise<boolean>;
+  setAutostart(on: boolean): Promise<void>;
+  claudeStatus(): Promise<ClaudeStatus>;
+  getSettings(): Promise<Settings>;
+  /** Resolves with the settings as saved (values kept in range). */
+  saveSettings(s: Settings): Promise<Settings>;
+  testNotification(): Promise<void>;
+  staleSessions(): Promise<Stale>;
+  oldFolders(): Promise<OldFolder[]>;
+  trashFolder(path: string): Promise<void>;
+  /** Show the main window, optionally at "settings" or "account:<id>". */
+  openMain(target?: string): Promise<void>;
+  closePanel(): Promise<void>;
+  fitPanel(height: number): Promise<void>;
+  quit(): Promise<void>;
+  /** Whether this window shows the system's translucent background. */
+  windowGlass(): Promise<boolean>;
+  /** The panel asked the main window to open a screen or an account. */
+  onOpenTarget(cb: (target: string) => void): () => void;
+  /** The tray panel was just opened. */
+  onPanelShown(cb: () => void): () => void;
+  /** Accounts changed in the background (usage refreshed, login renewed...). */
+  onChange(cb: () => void): () => void;
+  /** The live login changed outside Rota. */
+  onSync(cb: (o: SyncOutcome) => void): () => void;
+}
+
+const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+async function tauriApi(): Promise<RotaApi> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  const { listen } = await import("@tauri-apps/api/event");
+  const on = <T,>(event: string, cb: (p: T) => void) => {
+    let un: (() => void) | undefined;
+    let dead = false;
+    listen<T>(event, (e) => cb(e.payload)).then((u) => (dead ? u() : (un = u)));
+    return () => {
+      dead = true;
+      un?.();
+    };
+  };
+  return {
+    list: () => invoke("list_accounts"),
+    switchTo: (id) => invoke("switch_account", { id }),
+    addAccount: (name, color, email) => invoke("add_account", { name, color, email }),
+    importCurrent: (name, color) => invoke("import_current", { name, color }),
+    cancelSignIn: () => invoke("cancel_sign_in"),
+    relink: (id) => invoke("relink_account", { id }),
+    update: (id, name, color) => invoke("update_account", { id, name, color }),
+    remove: (id) => invoke("remove_account", { id }),
+    refreshUsage: (id) => invoke("refresh_usage", { id }),
+    findImportable: () => invoke("find_importable"),
+    setupChecks: () => invoke("setup_checks"),
+    fixSetup: (id) => invoke("fix_setup", { id }),
+    autostartEnabled: () => invoke("autostart_enabled"),
+    setAutostart: (on) => invoke("set_autostart", { on }),
+    claudeStatus: () => invoke("claude_status"),
+    getSettings: () => invoke("get_settings"),
+    saveSettings: (settings) => invoke("save_settings", { settings }),
+    testNotification: () => invoke("test_notification"),
+    staleSessions: () => invoke("stale_sessions"),
+    oldFolders: () => invoke("old_folders"),
+    trashFolder: (path) => invoke("trash_folder", { path }),
+    openMain: (target) => invoke("open_main", { target }),
+    closePanel: () => invoke("close_panel"),
+    fitPanel: (height) => invoke("fit_panel", { height }),
+    quit: () => invoke("quit_app"),
+    windowGlass: () => invoke("window_glass"),
+    onOpenTarget: (cb) => on<string>("open-target", cb),
+    onPanelShown: (cb) => on("panel-shown", () => cb()),
+    onChange: (cb) => on("accounts-changed", () => cb()),
+    onSync: (cb) => on<SyncOutcome>("live-sync", cb),
+  };
+}
+
+export const apiPromise: Promise<RotaApi> = inTauri
+  ? tauriApi()
+  : import("./mock").then((m) => m.mockApi);
+
+/** Tauri rejects with the Rust error's message string. */
+export function errorText(e: unknown): string {
+  if (typeof e === "string") return e;
+  if (e instanceof Error) return e.message;
+  return "Something went wrong.";
+}

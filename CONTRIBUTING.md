@@ -1,0 +1,92 @@
+# Contributing to Rota
+
+Thanks for helping out. Rota handles people's logins, so the bar for changes to the switching code is high, but everything else (UI, copy, docs, platform fixes) is easy to jump into.
+
+## Project layout
+
+| Path | What's there |
+|---|---|
+| `crates/rota-core` | The Rust core: the vault, switching with rollback, usage, sign-in, alerts, app setup checks. No UI. |
+| `src-tauri` | The Tauri app: windows, tray, notifications, and the commands the UI calls. |
+| `src` | The React UI. `src/mock.ts` provides sample data when it runs outside Tauri. |
+| `landing` | The landing page, a single static HTML file. |
+| `docs/design.md` | How Rota works and what was learned testing against real accounts. Read it before changing the core. |
+
+## Run it
+
+Set up the tools listed under [Install](README.md#install), then:
+
+```sh
+pnpm install
+pnpm tauri dev
+```
+
+This runs against your real Claude login. To work on the UI without touching any accounts, run the browser version with sample data:
+
+```sh
+pnpm dev
+```
+
+Then open http://localhost:1420 (main window) or http://localhost:1420/#panel (menu bar panel).
+
+## The CLI
+
+A small CLI exercises the core without the app:
+
+```sh
+cargo run -p rota-core --bin rota-cli -- list
+cargo run -p rota-core --bin rota-cli -- setup
+```
+
+Add `--claude-dir <folder> --data <file> --vault RotaTest` to point it at a scratch folder and a separate vault instead of your real login. Please test switching changes this way first.
+
+## Checks
+
+Run these before opening a pull request:
+
+```sh
+cargo test -p rota-core
+cargo clippy --workspace -- -D warnings
+pnpm build
+```
+
+On a Mac, the core tests include Keychain round trips that write and delete their own test items.
+
+## Pull requests
+
+- Keep each pull request to one change, and say in the description how you tested it (which OS, real accounts or scratch folder).
+- Changes to switching, the vault or sign-in need a test in `crates/rota-core/src/tests.rs` that covers the failure case, not just the happy path.
+- Commit messages follow [Conventional Commits](https://www.conventionalcommits.org) (`feat:`, `fix:`, `docs:` and so on).
+- UI copy is short and plain. Say what happened and what to do next.
+
+## Branding
+
+The icon sources are in [branding/](branding). To regenerate the app icons after changing them:
+
+```sh
+rsvg-convert -w 1024 -h 1024 branding/app-icon-full.svg -o /tmp/rota-full.png
+rsvg-convert -w 1024 -h 1024 branding/app-icon-mac.svg -o /tmp/rota-mac.png
+pnpm tauri icon /tmp/rota-full.png -o /tmp/rota-icons-full
+pnpm tauri icon /tmp/rota-mac.png -o /tmp/rota-icons-mac
+```
+
+Copy the PNGs and `icon.ico` from `rota-icons-full` and `icon.icns` from `rota-icons-mac` into `src-tauri/icons`. The menu bar icon is `branding/tray-template.svg`, rendered at 36×36 to `src-tauri/icons/tray-template.png`.
+
+## Signing on Windows
+
+Signing is optional when you're the only user: an installer built on your own PC gets no SmartScreen warning, and Windows Credential Manager doesn't ask for permission. To sign it anyway with a local certificate:
+
+1. In PowerShell, create the certificate and copy the thumbprint it prints:
+
+   ```powershell
+   $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=Rota Local Signing" -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddYears(10)
+   $cert.Thumbprint
+   ```
+
+2. Create `src-tauri/tauri.windows.conf.json` (git ignores it, since the thumbprint is per machine):
+
+   ```json
+   { "bundle": { "windows": { "certificateThumbprint": "PASTE-THUMBPRINT", "digestAlgorithm": "sha256" } } }
+   ```
+
+3. Run `pnpm tauri build` again. Tauri signs the app and installers with `signtool`, which comes with the Windows SDK in the Visual Studio Build Tools.

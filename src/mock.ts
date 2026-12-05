@@ -1,0 +1,193 @@
+// Fake data so the UI runs in a plain browser for design review (`pnpm dev`).
+import type { RotaApi } from "./api";
+import type { Account, OldFolder, Settings, SetupIssue, SyncOutcome } from "./types";
+
+const now = Date.now();
+const H = 3_600_000;
+const D = 24 * H;
+const iso = (ms: number) => new Date(ms).toISOString();
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+let accounts: Account[] = [
+  {
+    id: "a1", name: "Work", color: "teal", accountUuid: "4f6d2a1e-8c3b-4e57-9a0d-2b7c5e19f3a8", email: "sam@northwind.dev",
+    orgName: "Northwind", plan: "Team Premium", loginExpiresAt: now + 7 * H,
+    refreshExpiresAt: now + 25 * D, addedAt: now - 5 * D, isLive: true,
+    lastUsage: { extraUsageEnabled: false, fetchedAt: now, limits: [
+      { kind: "session", group: "session", percent: 64, resetsAt: iso(now + 2.2 * H) },
+      { kind: "weekly_all", group: "weekly", percent: 37, resetsAt: iso(now + 4.1 * D) },
+      { kind: "weekly_scoped", group: "weekly", percent: 17, resetsAt: iso(now + 4.1 * D) },
+    ] },
+  },
+  {
+    id: "a2", name: "Personal", color: "violet", accountUuid: "bd0941ad-c75c-4044-9b24-b907059e5beb", email: "sam.lee@gmail.com",
+    orgName: null, plan: "Team", loginExpiresAt: now + 7.5 * H, refreshExpiresAt: now + 18.8 * D,
+    addedAt: now - 4 * D, isLive: false,
+    lastUsage: { extraUsageEnabled: false, fetchedAt: now, limits: [
+      { kind: "session", group: "session", percent: 0, resetsAt: iso(now + 3.4 * H) },
+      { kind: "weekly_all", group: "weekly", percent: 12, resetsAt: iso(now + 6.9 * D) },
+    ] },
+  },
+  {
+    id: "a3", name: "Side projects", color: "amber", accountUuid: "7a2e9c44-1f0b-4d3e-8e6a-55c1d0b2a9f7", email: "joe.builds@gmail.com",
+    orgName: null, plan: "Max 20x", loginExpiresAt: now - H, refreshExpiresAt: now + 3 * D,
+    addedAt: now - 27 * D, isLive: false,
+    lastUsage: { extraUsageEnabled: true, fetchedAt: now, limits: [
+      { kind: "session", group: "session", percent: 93, resetsAt: iso(now + 0.6 * H) },
+      { kind: "weekly_all", group: "weekly", percent: 71, resetsAt: iso(now + 1.5 * D) },
+    ] },
+  },
+];
+
+let issues: SetupIssue[] = [
+  { id: "editor:Code", app: "VS Code", title: "VS Code is pinned to one account", fixable: true,
+    detail: "Its Claude extension uses C:\\Users\\you\\.claude-acc-work instead of the default folder. Fixing removes that setting (a backup is kept). Reload the window afterwards." },
+  { id: "t3", app: "T3 Code", title: "T3 Code has its own per-account Claude providers", fixable: false,
+    detail: "Claude Work keeps its own login and won't follow Rota. Pick the plain Claude provider in T3 Code to use whichever account Rota has switched to." },
+];
+
+let folders: OldFolder[] = [
+  { path: "C:\\Users\\you\\.claude-acc-work", email: "sam@northwind.dev", inRota: true, usedBy: [], removable: true },
+  { path: "C:\\Users\\you\\.claude-acc-client", email: "you@client.com", inRota: false, usedBy: [], removable: false },
+  { path: "C:\\Users\\you\\.claude-acc-personal", email: "sam.lee@gmail.com", inRota: true, usedBy: ["VS Code"], removable: false },
+];
+let switchedAway = false;
+
+const changeSubs = new Set<() => void>();
+const syncSubs = new Set<(o: SyncOutcome) => void>();
+const notify = () => changeSubs.forEach((f) => f());
+let cancelled = false;
+let autostart = false;
+let settings: Settings = {
+  theme: "system", usageCheckMinutes: 5, notifyUsage: true, usageThreshold: 80,
+  notifyLimit: true, notifyLogin: true, shortcut: "", hideDetails: false,
+};
+
+export const mockApi: RotaApi = {
+  async list() {
+    await wait(150);
+    return structuredClone(accounts);
+  },
+  async switchTo(id) {
+    await wait(120);
+    const from = accounts.find((a) => a.isLive)?.id;
+    accounts = accounts.map((a) => ({ ...a, isLive: a.id === id }));
+    switchedAway = from !== undefined && from !== id ? true : switchedAway;
+    return structuredClone(accounts.find((a) => a.id === id)!);
+  },
+  async addAccount(name, color, email) {
+    cancelled = false;
+    await wait(2600);
+    if (cancelled) throw "sign-in didn't finish: cancelled";
+    const a: Account = {
+      id: crypto.randomUUID(), name: name || email.split("@")[0] || "New account", color,
+      accountUuid: crypto.randomUUID(), email: email || "new.person@example.com", plan: "Pro",
+      orgName: null, loginExpiresAt: Date.now() + 8 * H, refreshExpiresAt: Date.now() + 30 * D,
+      addedAt: Date.now(), isLive: false, lastUsage: null,
+    };
+    accounts = [...accounts, a];
+    return a;
+  },
+  async importCurrent(name, color) {
+    await wait(300);
+    const email = "sam.k@outlook.com";
+    const a: Account = {
+      id: crypto.randomUUID(), name: name || email.split("@")[0], color, accountUuid: crypto.randomUUID(),
+      email, plan: "Pro", orgName: null, loginExpiresAt: Date.now() + 8 * H, refreshExpiresAt: Date.now() + 30 * D,
+      addedAt: Date.now(), isLive: true, lastUsage: null,
+    };
+    accounts = [...accounts.map((x) => ({ ...x, isLive: false })), a];
+    return a;
+  },
+  async cancelSignIn() {
+    cancelled = true;
+  },
+  async relink(id) {
+    await wait(2000);
+    accounts = accounts.map((a) => (a.id === id ? { ...a, refreshExpiresAt: Date.now() + 30 * D } : a));
+    return structuredClone(accounts.find((a) => a.id === id)!);
+  },
+  async update(id, name, color) {
+    accounts = accounts.map((a) => (a.id === id ? { ...a, name: name ?? a.name, color: color ?? a.color } : a));
+    return structuredClone(accounts.find((a) => a.id === id)!);
+  },
+  async remove(id) {
+    accounts = accounts.filter((a) => a.id !== id);
+  },
+  async refreshUsage() {
+    await wait(400);
+    notify();
+  },
+  async findImportable() {
+    return [
+      { path: "C:\\Users\\you\\.claude", email: "sam.k@outlook.com", suggestedName: "", current: true },
+      { path: "C:\\Users\\you\\.claude-acc-client", email: "you@client.com", suggestedName: "client", current: false },
+    ];
+  },
+  async setupChecks() {
+    return issues;
+  },
+  async fixSetup(id) {
+    await wait(300);
+    issues = issues.filter((i) => i.id !== id);
+  },
+  async autostartEnabled() {
+    return autostart;
+  },
+  async setAutostart(on) {
+    autostart = on;
+  },
+  async claudeStatus() {
+    return { path: new URLSearchParams(location.search).has("noclaude") ? null : "/opt/homebrew/bin/claude" };
+  },
+  async getSettings() {
+    return { ...settings };
+  },
+  async saveSettings(s) {
+    settings = { ...s };
+    return { ...settings };
+  },
+  async testNotification() {},
+  async staleSessions() {
+    const live = accounts.find((a) => a.isLive);
+    if (!switchedAway || !live) return { count: 0, accountId: null, apps: [] };
+    const other = accounts.find((a) => !a.isLive)!;
+    return { count: 3, accountId: other.id, apps: [{ app: "VS Code", count: 2 }, { app: "Terminal", count: 1 }] };
+  },
+  async oldFolders() {
+    await wait(200);
+    return structuredClone(folders);
+  },
+  async trashFolder(path) {
+    await wait(300);
+    folders = folders.filter((f) => f.path !== path);
+  },
+  async openMain() {
+    location.assign("/");
+  },
+  async closePanel() {},
+  async fitPanel() {},
+  async quit() {},
+  async windowGlass() {
+    return false;
+  },
+  onOpenTarget() {
+    return () => {};
+  },
+  onPanelShown() {
+    return () => {};
+  },
+  onChange(cb) {
+    changeSubs.add(cb);
+    return () => changeSubs.delete(cb);
+  },
+  onSync(cb) {
+    syncSubs.add(cb);
+    // Show the "old session switched back" notice once, a few seconds in.
+    const t = setTimeout(() => cb({ kind: "restored", fromId: "a2", toId: "a1" }), 6000);
+    return () => {
+      clearTimeout(t);
+      syncSubs.delete(cb);
+    };
+  },
+};

@@ -1,0 +1,7 @@
+/target
+node_modules
+dist
+.DS_Store
+.playwright-mcp
+rota-dev.log
+/src-tauri/tauri.windows.conf.json

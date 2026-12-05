@@ -1,0 +1,23 @@
+# Security
+
+Rota stores and swaps Claude Code logins, so security reports get priority.
+
+## Reporting a problem
+
+Please don't open a public issue. Use GitHub's private reporting instead: go to the [Security tab](https://github.com/JC-Coder/rota/security) and choose **Report a vulnerability**. Include what you found, how to reproduce it, and which OS and Rota version you used.
+
+You'll get a reply within a few days. Once a fix is out, you'll be credited in the release notes unless you'd rather not be.
+
+## What's in scope
+
+- Saved logins leaking out of macOS Keychain or Windows Credential Manager, or being written anywhere else in plain text
+- Logins reaching the web UI, logs or notifications
+- A switch that leaves Claude Code with the wrong login, or loses a renewed login
+- Anything that lets another app or website talk to Rota's commands
+
+## How Rota handles logins
+
+- Saved logins live only in the OS credential store, under Rota's own items.
+- Only the Rust core reads or writes them. The web UI gets account names, emails and usage, never tokens.
+- On a Mac, logins go to the `security` tool on stdin, so they never appear in the process list.
+- Rota talks only to Anthropic's own endpoints, to renew logins and read usage. It has no server and sends no analytics.

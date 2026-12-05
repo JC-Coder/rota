@@ -1,0 +1,172 @@
+@import "tailwindcss";
+@import "@fontsource-variable/manrope";
+
+/* Rota palette: cool "duty board" slate, one ink, account hues do the talking. */
+:root {
+  --paper: #eef1f4;
+  --surface: #ffffff;
+  --sunken: #e3e8ee;
+  --ink: #18212c;
+  --muted: #5f6b79;
+  --line: #d3dae2;
+  --cell: #dfe5ec;
+  --alert: #c2412d;
+  --soon: #b7791f;
+
+  --acc-teal: #14907f;
+  --acc-violet: #6a55cf;
+  --acc-amber: #c4870c;
+  --acc-rose: #cc3d66;
+  --acc-sky: #2a7fcc;
+  --acc-lime: #569426;
+  --acc-orange: #d1671f;
+  --acc-fuchsia: #ac3fa8;
+  color-scheme: light;
+}
+
+/* Dark follows the system unless the theme setting picks one (data-theme on <html>). */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper: #11161d;
+    --surface: #19202a;
+    --sunken: #0d1117;
+    --ink: #e5e9ef;
+    --muted: #8c97a5;
+    --line: #29313c;
+    --cell: #252d38;
+    --alert: #f07a64;
+    --soon: #e2a743;
+
+    --acc-teal: #2fc0ab;
+    --acc-violet: #9584f2;
+    --acc-amber: #e8ad35;
+    --acc-rose: #ee6b90;
+    --acc-sky: #5aa9ee;
+    --acc-lime: #86c452;
+    --acc-orange: #f08d4b;
+    --acc-fuchsia: #d36ccf;
+    color-scheme: dark;
+  }
+}
+
+:root[data-theme="dark"] {
+  --paper: #11161d;
+  --surface: #19202a;
+  --sunken: #0d1117;
+  --ink: #e5e9ef;
+  --muted: #8c97a5;
+  --line: #29313c;
+  --cell: #252d38;
+  --alert: #f07a64;
+  --soon: #e2a743;
+
+  --acc-teal: #2fc0ab;
+  --acc-violet: #9584f2;
+  --acc-amber: #e8ad35;
+  --acc-rose: #ee6b90;
+  --acc-sky: #5aa9ee;
+  --acc-lime: #86c452;
+  --acc-orange: #f08d4b;
+  --acc-fuchsia: #d36ccf;
+  color-scheme: dark;
+}
+
+@theme {
+  --font-sans: "Manrope Variable", ui-sans-serif, system-ui, sans-serif;
+  --color-paper: var(--paper);
+  --color-surface: var(--surface);
+  --color-sunken: var(--sunken);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-cell: var(--cell);
+  --color-alert: var(--alert);
+  --color-soon: var(--soon);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: "tnum" 1;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* A grid item's minimum width is its content by default, so one long unbroken string (an
+   account ID, a path) would widen the whole layout past the window instead of truncating. */
+.grid > * {
+  min-width: 0;
+}
+
+input {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+:focus-visible {
+  outline: 2px solid var(--acc, var(--ink));
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+[data-color="teal"] { --acc: var(--acc-teal); }
+[data-color="violet"] { --acc: var(--acc-violet); }
+[data-color="amber"] { --acc: var(--acc-amber); }
+[data-color="rose"] { --acc: var(--acc-rose); }
+[data-color="sky"] { --acc: var(--acc-sky); }
+[data-color="lime"] { --acc: var(--acc-lime); }
+[data-color="orange"] { --acc: var(--acc-orange); }
+[data-color="fuchsia"] { --acc: var(--acc-fuchsia); }
+
+.text-acc { color: var(--acc); }
+.bg-acc { background: var(--acc); }
+.border-acc { border-color: var(--acc); }
+.bg-acc-soft { background: color-mix(in oklab, var(--acc) 12%, transparent); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: 1ms !important;
+    animation-duration: 1ms !important;
+  }
+}
+
+/* The system's translucent window background (vibrancy on a Mac, Mica on Windows 11) shows
+   through when Rota could turn it on; otherwise the page stays solid. */
+:root[data-glass] body {
+  background: color-mix(in oklab, var(--paper) 45%, transparent);
+}
+
+:root[data-view="panel"] body {
+  background: transparent;
+}
+
+.panel {
+  background: var(--paper);
+}
+
+.panel:focus-visible {
+  outline: none;
+}
+
+:root:not([data-glass]) .panel {
+  border: 1px solid var(--line);
+}
+
+:root[data-glass] .panel {
+  background: color-mix(in oklab, var(--paper) 40%, transparent);
+}
+
+:root[data-platform="mac"] .panel {
+  border-radius: 12px;
+}

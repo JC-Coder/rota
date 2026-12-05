@@ -1,0 +1,27 @@
+[package]
+name = "rota-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Core logic for Rota: keeps several Claude Code logins and swaps the live one."
+
+[dependencies]
+dirs = "6"
+keyring = { version = "3", features = ["windows-native", "apple-native", "sync-secret-service"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls", "http2"] }  # OS certificate store, so antivirus/corporate TLS proxies work
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+base64 = "0.22"
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1", features = ["process", "sync", "time", "macros", "rt-multi-thread"] }
+uuid = { version = "1", features = ["v4"] }
+sysinfo = { version = "0.40.4", default-features = false, features = ["system"] }
+trash = "5.4.0"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["full"] }

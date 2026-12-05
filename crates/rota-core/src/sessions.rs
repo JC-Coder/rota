@@ -1,0 +1,236 @@
+//! Claude Code sessions running on this computer. A session reads the login once when it
+//! starts, so after a switch the ones started earlier still use the old account until
+//! they're restarted.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+use sysinfo::{Pid, Process, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+
+use crate::store::Switch;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Session {
+    pub pid: u32,
+    /// Milliseconds since the epoch.
+    pub started_at: i64,
+    /// The app it runs in, such as "VS Code", "T3 Code" or "Terminal".
+    pub app: String,
+    /// Set when the session runs from its own folder, so it never follows Rota.
+    pub config_dir: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Stale {
+    pub count: usize,
+    /// The account they're still on, when every one of them started on the same one.
+    pub account_id: Option<String>,
+    /// Apps with how many stale sessions each, most first.
+    pub apps: Vec<AppCount>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AppCount {
+    pub app: String,
+    pub count: usize,
+}
+
+/// Every Claude Code session running now, one per session (not its helper processes).
+pub fn running() -> Vec<Session> {
+    let Ok(mut sys) = System::new() else { return vec![] };
+    sys.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing()
+            .with_exe(UpdateKind::OnlyIfNotSet)
+            .with_cmd(UpdateKind::OnlyIfNotSet)
+            .with_environ(UpdateKind::OnlyIfNotSet),
+    );
+    let procs = sys.processes();
+    let is_session = |pid: &Pid| procs.get(pid).is_some_and(is_claude);
+    procs
+        .iter()
+        .filter(|(pid, _)| is_session(pid))
+        // A session can start helper copies of itself; count the outermost one.
+        .filter(|(pid, _)| !ancestors(procs, **pid).any(|a| is_session(&a)))
+        .map(|(pid, p)| Session {
+            pid: pid.as_u32(),
+            started_at: p.start_time() as i64 * 1000,
+            app: app_of(procs, *pid),
+            config_dir: env_var(p, "CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty()).map(PathBuf::from),
+        })
+        .collect()
+}
+
+/// Sessions still on an account other than `live_id`. A session is on whichever account
+/// was live when it started; one that started before the earliest switch Rota recorded is
+/// counted too, since a switch has happened since. Sessions with their own folder don't
+/// follow switches at all, so they're left out.
+pub fn stale(sessions: &[Session], switches: &[Switch], live_id: &str, default_dir: &Path) -> Stale {
+    if switches.is_empty() {
+        return Stale::default();
+    }
+    let mut accounts: Vec<Option<&str>> = vec![];
+    let mut apps: HashMap<&str, usize> = HashMap::new();
+    for s in sessions {
+        if s.config_dir.as_deref().is_some_and(|d| !same_dir(d, default_dir)) {
+            continue;
+        }
+        let on = switches.iter().rev().find(|w| w.at <= s.started_at).map(|w| w.id.as_str());
+        if on == Some(live_id) {
+            continue;
+        }
+        accounts.push(on);
+        *apps.entry(&s.app).or_default() += 1;
+    }
+    let account_id = match accounts.first() {
+        Some(Some(a)) if accounts.iter().all(|x| *x == Some(*a)) => Some(a.to_string()),
+        _ => None,
+    };
+    let mut apps: Vec<AppCount> = apps.into_iter().map(|(app, count)| AppCount { app: app.into(), count }).collect();
+    apps.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.app.cmp(&b.app)));
+    Stale { count: accounts.len(), account_id, apps }
+}
+
+pub fn same_dir(a: &Path, b: &Path) -> bool {
+    let norm = |p: &Path| {
+        let p = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let s = p.to_string_lossy().trim_end_matches(['/', '\\']).to_string();
+        if cfg!(windows) { s.to_lowercase() } else { s }
+    };
+    norm(a) == norm(b)
+}
+
+fn is_claude(p: &Process) -> bool {
+    let exe = p.exe().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from(p.name()));
+    let path = exe.to_string_lossy();
+    let stem = exe.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let args: Vec<String> = p.cmd().iter().map(|a| a.to_string_lossy().to_string()).collect();
+    // The Claude desktop app is also called Claude; it isn't a Claude Code session.
+    let desktop_app = path.contains(".app/Contents/MacOS/Claude") || path.contains("AnthropicClaude");
+    let native = !desktop_app && (stem == "claude" || (cfg!(windows) && stem.eq_ignore_ascii_case("claude")));
+    let via_node = stem.to_lowercase().starts_with("node")
+        && args.iter().any(|a| {
+            let a = a.replace('\\', "/");
+            a.contains("@anthropic-ai/claude-code/") && (a.ends_with("cli.js") || a.ends_with("cli.mjs"))
+        });
+    let first_arg = args.iter().skip(if via_node { 2 } else { 1 }).find(|a| !a.starts_with('-'));
+    (native || via_node) && first_arg.is_none_or(|a| a != "auth")
+}
+
+fn ancestors(procs: &HashMap<Pid, Process>, pid: Pid) -> impl Iterator<Item = Pid> + '_ {
+    let mut cur = procs.get(&pid).and_then(Process::parent);
+    let mut hops = 0;
+    std::iter::from_fn(move || {
+        let p = cur.filter(|p| p.as_u32() > 1 && hops < 40)?;
+        hops += 1;
+        cur = procs.get(&p).and_then(Process::parent).filter(|next| *next != p);
+        Some(p)
+    })
+}
+
+fn app_of(procs: &HashMap<Pid, Process>, pid: Pid) -> String {
+    for a in ancestors(procs, pid) {
+        let Some(p) = procs.get(&a) else { continue };
+        let exe = p.exe().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from(p.name()));
+        if let Some(bundle) = exe.components().find_map(|c| c.as_os_str().to_str()?.strip_suffix(".app").map(String::from)) {
+            return app_label(&bundle);
+        }
+        let stem = exe.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+        if !cfg!(target_os = "macos") && !PASS_THROUGH.contains(&stem.as_str()) {
+            return if stem == "explorer" { "Terminal".into() } else { app_label(&stem) };
+        }
+    }
+    "Terminal".into()
+}
+
+/// Shells and launchers between an app and the session it started.
+const PASS_THROUGH: &[&str] = &[
+    "claude", "node", "npm", "npx", "bun", "deno", "sh", "bash", "zsh", "fish", "cmd", "powershell", "pwsh",
+    "conhost", "openconsole", "wsl", "wslhost", "login", "sudo", "tmux", "screen",
+];
+
+fn app_label(name: &str) -> String {
+    let base = name.split(" (").next().unwrap_or(name).trim();
+    match base.to_lowercase().as_str() {
+        "visual studio code" | "code" | "code helper" => "VS Code".into(),
+        "code - insiders" | "visual studio code - insiders" => "VS Code Insiders".into(),
+        "windowsterminal" | "terminal" => "Terminal".into(),
+        "iterm" | "iterm2" => "iTerm".into(),
+        "wezterm-gui" | "wezterm" => "WezTerm".into(),
+        "t3 code" | "t3code" => "T3 Code".into(),
+        _ => {
+            let mut c = base.chars();
+            c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_else(|| "Terminal".into())
+        }
+    }
+}
+
+fn env_var(p: &Process, key: &str) -> Option<String> {
+    p.environ().iter().find_map(|e| {
+        let e = e.to_string_lossy();
+        let (k, v) = e.split_once('=')?;
+        (k == key).then(|| v.to_string())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn s(started_at: i64, app: &str) -> Session {
+        Session { pid: started_at as u32, started_at, app: app.into(), config_dir: None }
+    }
+
+    fn sw(at: i64, id: &str) -> Switch {
+        Switch { at, id: id.into() }
+    }
+
+    #[test]
+    fn sessions_on_the_live_account_are_fine() {
+        let home = Path::new("/home/me/.claude");
+        let switches = [sw(100, "work"), sw(200, "personal")];
+        let sessions = [s(150, "VS Code"), s(250, "Terminal"), s(160, "VS Code"), s(50, "T3 Code")];
+        let st = stale(&sessions, &switches, "personal", home);
+        assert_eq!(st.count, 3);
+        assert_eq!(st.account_id, None);
+        assert_eq!(st.apps[0], AppCount { app: "VS Code".into(), count: 2 });
+    }
+
+    #[test]
+    fn names_the_old_account_when_they_all_share_it() {
+        let switches = [sw(100, "work"), sw(200, "personal")];
+        let st = stale(&[s(150, "VS Code"), s(170, "Terminal")], &switches, "personal", Path::new("/x"));
+        assert_eq!(st.count, 2);
+        assert_eq!(st.account_id.as_deref(), Some("work"));
+    }
+
+    #[test]
+    fn switching_back_makes_old_sessions_current_again() {
+        let switches = [sw(100, "work"), sw(200, "personal"), sw(300, "work")];
+        assert_eq!(stale(&[s(150, "VS Code")], &switches, "work", Path::new("/x")).count, 0);
+    }
+
+    #[test]
+    fn no_switch_recorded_means_nothing_is_stale() {
+        assert_eq!(stale(&[s(150, "VS Code")], &[], "work", Path::new("/x")).count, 0);
+    }
+
+    #[test]
+    fn sessions_with_their_own_folder_never_count() {
+        let mut own = s(150, "VS Code");
+        own.config_dir = Some("/home/me/.claude-acc-work".into());
+        let switches = [sw(100, "work"), sw(200, "personal")];
+        assert_eq!(stale(&[own], &switches, "personal", Path::new("/home/me/.claude")).count, 0);
+    }
+
+    #[test]
+    fn app_names_read_plainly() {
+        assert_eq!(app_label("Visual Studio Code"), "VS Code");
+        assert_eq!(app_label("T3 Code (Beta)"), "T3 Code");
+        assert_eq!(app_label("windowsterminal"), "Terminal");
+        assert_eq!(app_label("cursor"), "Cursor");
+    }
+}

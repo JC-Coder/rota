@@ -1,0 +1,127 @@
+<p align="center">
+  <img src="src-tauri/icons/128x128@2x.png" width="96" height="96" alt="Rota icon">
+</p>
+
+<h1 align="center">Rota</h1>
+
+<p align="center">
+  <strong>Hit a Claude limit. Switch accounts. Keep coding.</strong><br>
+  A menu bar app that swaps your Claude Code login in one click, while your history, skills and settings stay exactly where they are.
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2fc0ab" alt="MIT license"></a>
+  <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows-555" alt="macOS and Windows">
+  <img src="https://img.shields.io/badge/built%20with-Rust%20%2B%20Tauri%202-555" alt="Built with Rust and Tauri 2">
+  <a href="https://github.com/JC-Coder/rota/actions/workflows/ci.yml"><img src="https://github.com/JC-Coder/rota/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+</p>
+
+<p align="center">
+  <img src="docs/app.png" width="420" alt="Rota's main window: the account in use with session and weekly usage meters, and two other accounts ready to switch to">
+  &nbsp;&nbsp;
+  <img src="docs/panel.png" width="300" alt="Rota's menu bar panel with usage meters and one-click switch buttons">
+</p>
+
+## Why
+
+If you use Claude Code with more than one account (work and personal, or a team seat and your own plan), the usual fix is a separate `CLAUDE_CONFIG_DIR` per account. That splits everything: each folder gets its own history, skills, plugins and MCP logins, and every editor has to be told which folder to use. VS Code quietly falls back to a login screen.
+
+Rota takes the other route. Every app keeps using the default `~/.claude` folder, and Rota swaps only the login inside it. The CLI, the VS Code extension, T3 Code and anything else built on Claude Code follow the switch on their own, with nothing to configure.
+
+## What it does
+
+- **One-click switching** from the menu bar, the main window, or a global shortcut. Press `1`–`9` to pick an account, and Undo if you picked the wrong one.
+- **Usage at a glance.** Session (5-hour) and weekly limits for every account, with reset countdowns, so you can see who has room before you stall.
+- **Heads-up before you hit a wall.** Notifications when the account in use nears a limit (80% by default), naming the idle account with the most room, plus warnings 5 days and 1 day before a login needs a fresh sign-in.
+- **Knows what didn't follow.** Rota lists running Claude Code sessions that started on the old account and which app they're in, so you know what to restart.
+- **Fixes what would block a switch.** It finds `CLAUDE_CONFIG_DIR` pins and VS Code, Cursor or Windsurf settings that point at an account folder, and fixes the editor setting in one click (with a backup).
+- **Moves you off per-account folders.** Imports existing `~/.claude-acc-*` folders, and later moves the ones nothing uses to the Trash. It never deletes anything outright.
+- **Screen-share friendly.** One button hides account names and emails everywhere, including the tray menu and notifications.
+
+## How a switch works
+
+Logins are the only thing Rota touches, so it treats them carefully:
+
+1. Save the outgoing account's latest login first, since Claude Code may have renewed it since the last switch.
+2. Write the target account's login in one step.
+3. Read it back to check. If anything fails, the previous state is restored and nothing changes.
+
+Saved logins live in **macOS Keychain** or **Windows Credential Manager**, and only Rota's Rust core reads or writes them. They never reach the web UI. Inside Claude Code's own files, Rota swaps just the Claude login and account details. Your MCP tool logins (Slack, GitHub, Linear and so on), projects, history and settings are never touched. New accounts always sign in through Claude Code's own `claude auth login` flow.
+
+The full design, including what was learned by testing against real accounts, is in [docs/design.md](docs/design.md).
+
+## Install
+
+Prebuilt downloads aren't published yet, so for now you build Rota from source. It takes a few minutes.
+
+You need:
+
+- [Claude Code](https://docs.claude.com/en/docs/claude-code) installed (`claude` on your PATH)
+- Rust 1.89 or newer, via [rustup](https://rustup.rs)
+- Node 20+ and pnpm (`npm i -g pnpm`)
+- **Mac:** Xcode Command Line Tools (`xcode-select --install`)
+- **Windows:** Visual Studio Build Tools with "Desktop development with C++", and WebView2 (built into Windows 11)
+
+### Mac
+
+```sh
+git clone https://github.com/JC-Coder/rota.git && cd rota
+pnpm install
+./scripts/mac-signing-cert.sh          # once per Mac
+pnpm tauri build --bundles app
+ditto target/release/bundle/macos/Rota.app /Applications/Rota.app
+open /Applications/Rota.app
+```
+
+The script creates a local signing certificate so every build you make has the same identity, and macOS remembers "Always Allow" across rebuilds. Rota reads Claude Code's Keychain item through macOS's `security` tool, the same way Claude Code does, so that item never prompts. Rota's own saved logins ask once each, the first time a newly signed build reads them.
+
+### Windows
+
+```powershell
+git clone https://github.com/JC-Coder/rota.git; cd rota
+pnpm install
+pnpm tauri build
+```
+
+The installers land in `target/release/bundle/nsis` and `target/release/bundle/msi`. An installer built on your own PC doesn't need signing. If you want to sign it anyway, see [Signing on Windows](CONTRIBUTING.md#signing-on-windows).
+
+## Using it
+
+Rota lives in the menu bar (the system tray on Windows). Click the icon for a compact panel with your meters and switch buttons; right-click for a plain menu. Closing the main window keeps Rota running.
+
+In Settings (the gear button), it's worth doing three things once:
+
+- Turn on **Start Rota when you log in**, so renewed logins are always saved.
+- Press **Send a test notification**, so your OS asks to allow Rota's notifications.
+- Record a **global shortcut** to bring Rota up from any app.
+
+Sessions that are already running keep their account until they restart. In VS Code, **Developer: Reload Window** picks up the new login.
+
+### Moving over from per-account folders
+
+Add every account to Rota first, then remove any per-account Claude providers in T3 Code and any `CLAUDE_CONFIG_DIR` pins. Settings lists what's still pinned and fixes the VS Code setting for you. Your old `~/.claude-acc-*` folders can stay until you're happy.
+
+## FAQ
+
+**Does switching sign me out of my other accounts?**
+No. Each account's login is kept in your system keychain and swapped in place. Removing an account from Rota doesn't sign it out anywhere.
+
+**Why does an account need a fresh sign-in about once a month?**
+Claude Code logins last about 30 days, and renewing one doesn't extend that. Rota warns you ahead of time instead of letting it lapse mid-task.
+
+**Is this affiliated with Anthropic?**
+No. Rota is an independent project and isn't affiliated with or endorsed by Anthropic. Use it with accounts you own, under the terms that apply to them.
+
+## Roadmap
+
+- Signed, notarised downloads and auto-update
+- Codex support, using the same shared-folder, swap-the-login approach
+- Other coding agents that have accounts and usage limits
+
+## Contributing
+
+Bug reports, ideas and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers running the app, the sample-data UI mode, the CLI and the tests. To report a security issue, please see [SECURITY.md](SECURITY.md) instead of opening a public issue.
+
+## License
+
+[MIT](LICENSE)

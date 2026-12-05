@@ -1,0 +1,28 @@
+[package]
+name = "rota"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Switch the Claude Code account every app uses, with one click."
+
+[lib]
+# The `_lib` suffix avoids a name clash with the bin on Windows (cargo#8519).
+name = "rota_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+rota-core = { path = "../crates/rota-core" }
+tauri = { version = "2", features = ["tray-icon", "macos-private-api"] }
+tauri-plugin-single-instance = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["sync", "time", "macros"] }
+notify = "8"
+dirs = "6"
+tauri-plugin-autostart = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-global-shortcut = "2"
+window-vibrancy = "0.8"

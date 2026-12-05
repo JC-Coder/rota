@@ -1,0 +1,31 @@
+name: Bug report
+description: Something didn't work the way you expected
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: OS and version
+      placeholder: macOS 15.2 / Windows 11 24H2
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Rota and Claude Code versions
+      description: Rota's version is in Settings. Run `claude --version` for Claude Code.
+  - type: textarea
+    id: apps
+    attributes:
+      label: Apps involved
+      description: Where you use Claude Code (CLI, VS Code, T3 Code, Cursor…), and whether any use CLAUDE_CONFIG_DIR.
+  - type: markdown
+    attributes:
+      value: Please don't paste tokens, the contents of `.credentials.json`, or Keychain values. Security problems go to the Security tab, not here.

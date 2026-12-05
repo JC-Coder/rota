@@ -1,0 +1,258 @@
+use std::collections::HashMap;
+use std::fs;
+use std::sync::Mutex;
+
+use serde_json::{Value, json};
+
+use crate::api::{Api, Profile, ProfileAccount, TokenResponse};
+use crate::live::{self, ClaudePaths};
+use crate::login;
+use crate::signin::SignIn;
+use crate::store::Store;
+use crate::vault::MemoryVault;
+use crate::{Error, Rota, SyncOutcome};
+
+const FAR: i64 = 4_000_000_000_000; // year 2096
+
+#[derive(Default)]
+struct FakeApi {
+    /// access token -> (account uuid, email)
+    owners: Mutex<HashMap<String, (String, String)>>,
+    refreshes: Mutex<Vec<String>>,
+}
+
+impl FakeApi {
+    fn own(&self, token: &str, uuid: &str) {
+        self.owners.lock().unwrap().insert(token.into(), (uuid.into(), format!("{uuid}@x.com")));
+    }
+}
+
+impl Api for FakeApi {
+    async fn refresh(&self, refresh_token: &str, _scopes: &[String]) -> crate::Result<TokenResponse> {
+        self.refreshes.lock().unwrap().push(refresh_token.into());
+        Ok(TokenResponse {
+            access_token: format!("{refresh_token}-acc2"),
+            refresh_token: Some(format!("{refresh_token}-2")),
+            expires_in: 28_800,
+            refresh_token_expires_in: Some(1_000),
+            scope: None,
+        })
+    }
+    async fn profile(&self, access_token: &str) -> crate::Result<Profile> {
+        let owners = self.owners.lock().unwrap();
+        let (uuid, email) = owners.get(access_token).cloned().ok_or(Error::Unauthorized)?;
+        Ok(Profile { account: ProfileAccount { uuid, email }, organization: None })
+    }
+    async fn usage(&self, _access_token: &str) -> crate::Result<Value> {
+        Ok(json!({"limits":[{"kind":"session","group":"session","percent":42}]}))
+    }
+}
+
+fn login_json(tag: &str, expires: i64) -> Value {
+    json!({"accessToken": format!("acc-{tag}"), "refreshToken": format!("ref-{tag}"), "expiresAt": expires,
+           "refreshTokenExpiresAt": FAR, "scopes": ["user:inference"], "subscriptionType": "max", "rateLimitTier": "default_claude_max_20x"})
+}
+
+fn acct_json(uuid: &str) -> Value {
+    json!({"accountUuid": uuid, "emailAddress": format!("{uuid}@x.com"), "organizationName": "Org"})
+}
+
+fn sign_in(tag: &str, uuid: &str) -> SignIn {
+    SignIn { login: login_json(tag, FAR), oauth_account: acct_json(uuid) }
+}
+
+struct Env {
+    _dir: tempfile::TempDir,
+    paths: ClaudePaths,
+    rota: Rota<FakeApi>,
+}
+
+fn env() -> Env {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = ClaudePaths::files_in(&dir.path().join("claude"));
+    fs::create_dir_all(dir.path().join("claude")).unwrap();
+    fs::write(paths.credentials_file().unwrap(), r#"{"mcpOAuth":{"slack":{"accessToken":"keep-me"}}}"#).unwrap();
+    fs::write(&paths.global_config, r#"{"projects":{"p":1},"cachedUsageUtilization":{"x":1}}"#).unwrap();
+    let store = Store::new(dir.path().join("rota").join("accounts.json"));
+    let api = FakeApi::default();
+    api.own("acc-a", "A");
+    api.own("acc-b", "B");
+    let rota = Rota::new(paths.clone(), store, Box::new(MemoryVault::default()), api);
+    Env { _dir: dir, paths, rota }
+}
+
+fn read(p: &std::path::Path) -> Value {
+    serde_json::from_slice(&fs::read(p).unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn adding_never_touches_the_live_login() {
+    let e = env();
+    let before = fs::read(e.paths.credentials_file().unwrap()).unwrap();
+    let a = e.rota.add_from_sign_in("Work", "teal", sign_in("a", "A")).await.unwrap();
+    assert_eq!(a.plan.as_deref(), Some("Max 20x"));
+    assert_eq!(fs::read(e.paths.credentials_file().unwrap()).unwrap(), before);
+}
+
+#[tokio::test]
+async fn importing_the_live_login_makes_it_switchable() {
+    let e = env();
+    live::write_login(&e.paths, &login_json("b", FAR)).unwrap();
+    live::write_oauth_account(&e.paths, &acct_json("B")).unwrap();
+    let a = e.rota.add_from_sign_in("Work", "teal", sign_in("a", "A")).await.unwrap();
+    let before = fs::read(e.paths.credentials_file().unwrap()).unwrap();
+
+    let b = e.rota.import_live("", "rose").await.unwrap();
+
+    assert_eq!(b.name, "B");
+    assert_eq!(fs::read(e.paths.credentials_file().unwrap()).unwrap(), before);
+    assert!(e.rota.list().unwrap().iter().any(|v| v.account.id == b.id && v.is_live));
+    assert!(matches!(e.rota.sync_live().await.unwrap(), SyncOutcome::Unchanged));
+    e.rota.switch(&a.id).await.unwrap();
+    e.rota.switch(&b.id).await.unwrap();
+    assert_eq!(live::read_login(&e.paths).unwrap().unwrap()["accessToken"], "acc-b");
+}
+
+#[tokio::test]
+async fn duplicate_account_is_rejected() {
+    let e = env();
+    e.rota.add_from_sign_in("Work", "teal", sign_in("a", "A")).await.unwrap();
+    let err = e.rota.add_from_sign_in("Again", "rose", sign_in("a2", "A")).await.unwrap_err();
+    assert!(matches!(err, Error::DuplicateAccount(n) if n == "Work"));
+}
+
+#[tokio::test]
+async fn switch_swaps_only_the_claude_login() {
+    let e = env();
+    let a = e.rota.add_from_sign_in("Work", "teal", sign_in("a", "A")).await.unwrap();
+    let b = e.rota.add_from_sign_in("Home", "rose", sign_in("b", "B")).await.unwrap();
+
+    e.rota.switch(&a.id).await.unwrap();
+    e.rota.switch(&b.id).await.unwrap();
+
+    let creds = read(e.paths.credentials_file().unwrap());
+    assert_eq!(creds["claudeAiOauth"]["refreshToken"], "ref-b");
+    assert_eq!(creds["mcpOAuth"]["slack"]["accessToken"], "keep-me");
+    let cfg = read(&e.paths.global_config);
+    assert_eq!(cfg["oauthAccount"]["accountUuid"], "B");
+    assert_eq!(cfg["projects"]["p"], 1);
+    assert!(cfg.get("cachedUsageUtilization").is_none());
+    let views = e.rota.list().unwrap();
+    assert!(views.iter().find(|v| v.account.id == b.id).unwrap().is_live);
+    assert!(!views.iter().find(|v| v.account.id == a.id).unwrap().is_live);
+}
+
+#[tokio::test]
+async fn switch_saves_the_outgoing_accounts_renewed_login() {
+    let e = env();
+    let a = e.rota.add_from_sign_in("Work", "teal", sign_in("a", "A")).await.unwrap();
+    let b = e.rota.add_from_sign_in("Home", "rose", sign_in("b", "B")).await.unwrap();
+    e.rota.switch(&a.id).await.unwrap();
+
+    // Claude Code renews A's login while it's live.
+    e.rota_api_owns("acc-a9", "A");
+    live::write_login(&e.paths, &login_json("a9", FAR)).unwrap();
+
+    e.rota.switch(&b.id).await.unwrap();
+    e.rota.switch(&a.id).await.unwrap();
+    assert_eq!(read(e.paths.credentials_file().unwrap())["claudeAiOauth"]["refreshToken"], "ref-a9");
+}
+
+#[tokio::test]
+async fn switch_refuses_to_overwrite_an_unknown_login() {
+    let e = env();
+    let a = e.rota.add_from_sign_in("Work", "teal", sign_in("a", "A")).await.unwrap();
+    e.rota_api_owns("acc-z", "Z");
+    live::write_login(&e.paths, &login_json("z", FAR)).unwrap();
+
+    let err = e.rota.switch(&a.id).await.unwrap_err();
+    assert!(matches!(err, Error::UnknownLiveLogin { .. }));
+    assert_eq!(read(e.paths.credentials_file().unwrap())["claudeAiOauth"]["refreshToken"], "ref-z");
+}
+
+#[tokio::test]
+async fn watcher_undoes_an_old_session_switching_back() {
+    let e = env();
+    let a = e.rota.add_from_sign_in("Work", "teal", sign_in("a", "A")).await.unwrap();
+    let b = e.rota.add_from_sign_in("Home", "rose", sign_in("b", "B")).await.unwrap();
+    e.rota.switch(&a.id).await.unwrap();
+    e.rota.switch(&b.id).await.unwrap();
+
+    // An old session still on A renews its login and writes it into the live file
+    // (identity block still says B).
+    e.rota_api_owns("acc-a7", "A");
+    live::write_login(&e.paths, &login_json("a7", FAR)).unwrap();
+
+    let out = e.rota.sync_live().await.unwrap();
+    assert_eq!(out, SyncOutcome::Restored { from_id: a.id.clone(), to_id: b.id.clone() });
+    assert_eq!(read(e.paths.credentials_file().unwrap())["claudeAiOauth"]["refreshToken"], "ref-b");
+
+    // A's newest keys weren't lost.
+    e.rota.switch(&a.id).await.unwrap();
+    assert_eq!(read(e.paths.credentials_file().unwrap())["claudeAiOauth"]["refreshToken"], "ref-a7");
+}
+
+#[tokio::test]
+async fn watcher_saves_a_normal_renewal() {
+    let e = env();
+    let a = e.rota.add_from_sign_in("Work", "teal", sign_in("a", "A")).await.unwrap();
+    e.rota.switch(&a.id).await.unwrap();
+    assert_eq!(e.rota.sync_live().await.unwrap(), SyncOutcome::Unchanged);
+
+    e.rota_api_owns("acc-a5", "A");
+    live::write_login(&e.paths, &login_json("a5", FAR)).unwrap();
+    assert_eq!(e.rota.sync_live().await.unwrap(), SyncOutcome::Saved { account_id: a.id.clone() });
+    assert_eq!(e.rota.sync_live().await.unwrap(), SyncOutcome::Unchanged);
+}
+
+#[tokio::test]
+async fn usage_renews_idle_accounts_but_never_the_live_one() {
+    let e = env();
+    let a = e.rota.add_from_sign_in("Work", "teal", SignIn { login: login_json("a", 0), oauth_account: acct_json("A") }).await.unwrap();
+    let b = e.rota.add_from_sign_in("Home", "rose", sign_in("b", "B")).await.unwrap();
+    e.rota.switch(&b.id).await.unwrap();
+
+    let u = e.rota.usage(&a.id).await.unwrap();
+    assert_eq!(u.limits[0].percent, 42.0);
+    assert_eq!(*e.rota_api().refreshes.lock().unwrap(), vec!["ref-a".to_string()]);
+
+    // The renewed login was saved: switching to A puts the new key live.
+    e.rota_api_owns("ref-a-acc2", "A");
+    e.rota.switch(&a.id).await.unwrap();
+    assert_eq!(read(e.paths.credentials_file().unwrap())["claudeAiOauth"]["refreshToken"], "ref-a-2");
+
+    // Live account with an expired short key: no renewal by us.
+    live::write_login(&e.paths, &json!({"accessToken":"ref-a-acc2","refreshToken":"ref-a-2","expiresAt":0,"refreshTokenExpiresAt":FAR})).unwrap();
+    assert!(e.rota.usage(&a.id).await.is_err());
+    assert_eq!(e.rota_api().refreshes.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn relink_rejects_a_different_account() {
+    let e = env();
+    let a = e.rota.add_from_sign_in("Work", "teal", sign_in("a", "A")).await.unwrap();
+    let err = e.rota.relink_from_sign_in(&a.id, sign_in("b", "B")).await.unwrap_err();
+    assert!(matches!(err, Error::WrongAccount { .. }));
+}
+
+#[tokio::test]
+async fn relink_of_live_account_updates_live_login() {
+    let e = env();
+    let a = e.rota.add_from_sign_in("Work", "teal", sign_in("a", "A")).await.unwrap();
+    e.rota.switch(&a.id).await.unwrap();
+    e.rota.relink_from_sign_in(&a.id, sign_in("a3", "A")).await.unwrap();
+    assert_eq!(read(e.paths.credentials_file().unwrap())["claudeAiOauth"]["refreshToken"], "ref-a3");
+    assert!(login::same_login(
+        &read(e.paths.credentials_file().unwrap())["claudeAiOauth"],
+        &login_json("a3", FAR)
+    ));
+}
+
+impl Env {
+    fn rota_api(&self) -> &FakeApi {
+        self.rota.api_for_tests()
+    }
+    fn rota_api_owns(&self, token: &str, uuid: &str) {
+        self.rota_api().own(token, uuid);
+    }
+}

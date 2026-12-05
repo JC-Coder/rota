@@ -1,4 +1,4 @@
-import type { Account, AccountColor, Importable, OldFolder, Settings, SetupIssue, Stale, SyncOutcome, Tool, ToolStatus } from "./types";
+import type { Account, AccountColor, Importable, OldFolder, Settings, SetupIssue, Stale, SyncOutcome, Tool, ToolStatus, UpdateInfo } from "./types";
 
 export interface RotaApi {
   list(): Promise<Account[]>;
@@ -32,6 +32,13 @@ export interface RotaApi {
   quit(): Promise<void>;
   /** Whether this window shows the system's translucent background. */
   windowGlass(): Promise<boolean>;
+  appVersion(): Promise<string>;
+  /** The update found by the last check, if any. No network. */
+  updateStatus(): Promise<UpdateInfo | null>;
+  /** Checks now. Rejects with a message when the check fails. */
+  checkUpdate(): Promise<UpdateInfo | null>;
+  /** Installs the update and restarts Rota. Only returns by rejecting. */
+  installUpdate(): Promise<void>;
   /** The panel asked the main window to open a screen or an account. */
   onOpenTarget(cb: (target: string) => void): () => void;
   /** The tray panel was just opened. */
@@ -40,6 +47,8 @@ export interface RotaApi {
   onChange(cb: () => void): () => void;
   /** The live login changed outside Rota. */
   onSync(cb: (o: SyncOutcome) => void): () => void;
+  /** A background check found a new version. */
+  onUpdate(cb: (u: UpdateInfo) => void): () => void;
 }
 
 const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -84,10 +93,15 @@ async function tauriApi(): Promise<RotaApi> {
     fitPanel: (height) => invoke("fit_panel", { height }),
     quit: () => invoke("quit_app"),
     windowGlass: () => invoke("window_glass"),
+    appVersion: () => invoke("app_version"),
+    updateStatus: () => invoke("update_status"),
+    checkUpdate: () => invoke("check_update"),
+    installUpdate: () => invoke("install_update"),
     onOpenTarget: (cb) => on<string>("open-target", cb),
     onPanelShown: (cb) => on("panel-shown", () => cb()),
     onChange: (cb) => on("accounts-changed", () => cb()),
     onSync: (cb) => on<SyncOutcome>("live-sync", cb),
+    onUpdate: (cb) => on<UpdateInfo>("update-available", cb),
   };
 }
 

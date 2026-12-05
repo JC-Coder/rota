@@ -2,7 +2,7 @@ import { useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { AnimatePresence, motion } from "motion/react";
 import { Check, Trash2, X } from "lucide-react";
-import type { Importable, OldFolder, Settings, SetupIssue, Theme } from "./types";
+import type { Importable, OldFolder, Settings, SetupIssue, Theme, UpdateInfo } from "./types";
 import { Button, Toggle } from "./components";
 import { shortcutLabel, toAccelerator } from "./shortcut";
 import { HIDDEN } from "./format";
@@ -25,6 +25,13 @@ export function SettingsSheet(p: {
   /** Whether Rota starts at login; null when that can't be read. */
   autostart: boolean | null;
   onAutostart(on: boolean): Promise<void>;
+  version: string;
+  update: UpdateInfo | null;
+  installing: boolean;
+  updateError: string | null;
+  /** Rejects with a message when the check fails. */
+  onCheckUpdate(): Promise<UpdateInfo | null>;
+  onInstallUpdate(): void;
   claudePath: string | null | undefined;
   grokPath?: string | null;
   issues: SetupIssue[];
@@ -39,6 +46,9 @@ export function SettingsSheet(p: {
   const [error, setError] = useState<string | null>(null);
   const [recording, setRecording] = useState(false);
   const [tested, setTested] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [upToDate, setUpToDate] = useState(false);
+  const [updateCheckError, setUpdateCheckError] = useState<string | null>(null);
   const s = p.settings;
 
   const save = (patch: Partial<Settings>) => {
@@ -87,6 +97,44 @@ export function SettingsSheet(p: {
                           <Toggle label="Start Rota when you log in" on={p.autostart} onChange={(on) => p.onAutostart(on).catch((e) => setError(String(e)))} />
                         </Row>
                       )}
+                      <Row
+                        label="Updates"
+                        hint={
+                          updateCheckError ? (
+                            <span className="text-alert">{updateCheckError}</span>
+                          ) : p.update ? (
+                            <>
+                              Rota {p.update.version} is ready.
+                              {p.updateError && <span className="text-alert"> {p.updateError}</span>}
+                            </>
+                          ) : upToDate ? (
+                            "You're up to date."
+                          ) : (
+                            p.version && `Version ${p.version}`
+                          )
+                        }
+                      >
+                        {p.update ? (
+                          <Button variant="solid" onClick={p.onInstallUpdate} disabled={p.installing}>
+                            {p.installing ? "Updating…" : "Restart to update"}
+                          </Button>
+                        ) : (
+                          <Button
+                            disabled={checking}
+                            onClick={() => {
+                              setChecking(true);
+                              setUpToDate(false);
+                              setUpdateCheckError(null);
+                              p.onCheckUpdate().then(
+                                (u) => setUpToDate(!u),
+                                (e) => setUpdateCheckError(String(e)),
+                              ).finally(() => setChecking(false));
+                            }}
+                          >
+                            {checking ? "Checking…" : "Check for updates"}
+                          </Button>
+                        )}
+                      </Row>
                       <Row label="Theme">
                         <div className="flex rounded-lg bg-sunken p-0.5" role="radiogroup" aria-label="Theme">
                           {THEMES.map((t) => (

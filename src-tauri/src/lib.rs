@@ -3,6 +3,7 @@
 
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -25,6 +26,7 @@ use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, Physical
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tauri_plugin_notification::NotificationExt;
+use tauri_plugin_updater::{Update, UpdaterExt};
 use tokio::sync::{Mutex, Notify};
 
 type Core = Arc<Rota<HttpApi, HttpGrokApi>>;
@@ -39,6 +41,20 @@ struct AppState {
     panel: std::sync::Mutex<Panel>,
     /// Windows showing the system's translucent background.
     glass: std::sync::Mutex<HashSet<String>>,
+    /// A newer version found by the last check, waiting to be installed.
+    update: std::sync::Mutex<Option<Update>>,
+}
+
+#[derive(Serialize, Clone)]
+struct UpdateInfo {
+    version: String,
+    notes: Option<String>,
+}
+
+impl From<&Update> for UpdateInfo {
+    fn from(u: &Update) -> Self {
+        UpdateInfo { version: u.version.clone(), notes: u.body.clone() }
+    }
 }
 
 /// Where the tray panel hangs from, and its height as the page last asked for.
@@ -313,6 +329,26 @@ fn fit_panel(app: AppHandle, height: f64) {
 }
 
 #[tauri::command]
+fn app_version(app: AppHandle) -> String {
+    app.package_info().version.to_string()
+}
+
+#[tauri::command]
+fn update_status(state: State<'_, AppState>) -> Option<UpdateInfo> {
+    state.update.lock().unwrap().as_ref().map(UpdateInfo::from)
+}
+
+#[tauri::command]
+async fn check_update(app: AppHandle) -> Result<Option<UpdateInfo>, String> {
+    check_for_update(&app).await
+}
+
+#[tauri::command]
+async fn install_update(app: AppHandle) -> Result<(), String> {
+    install_pending_update(&app).await
+}
+
+#[tauri::command]
 fn quit_app(app: AppHandle) {
     app.exit(0);
 }
@@ -439,6 +475,51 @@ async fn usage_loop(app: AppHandle) {
             _ = tokio::time::sleep(Duration::from_secs(u64::from(minutes) * 60)) => {}
             _ = wake.notified() => {}
         }
+    }
+}
+
+async fn check_for_update(app: &AppHandle) -> Result<Option<UpdateInfo>, String> {
+    let found = app.updater().map_err(err)?.check().await.map_err(err)?;
+    let info = found.as_ref().map(UpdateInfo::from);
+    *app.state::<AppState>().update.lock().unwrap() = found;
+    if let Some(info) = &info {
+        let _ = app.emit("update-available", info);
+        refresh_tray(app);
+    }
+    Ok(info)
+}
+
+static INSTALLING: AtomicBool = AtomicBool::new(false);
+
+async fn install_pending_update(app: &AppHandle) -> Result<(), String> {
+    if INSTALLING.swap(true, Ordering::SeqCst) {
+        return Err("Rota is already updating.".into());
+    }
+    let result = download_and_restart(app).await;
+    INSTALLING.store(false, Ordering::SeqCst);
+    result
+}
+
+async fn download_and_restart(app: &AppHandle) -> Result<(), String> {
+    let pending = app.state::<AppState>().update.lock().unwrap().clone();
+    let update = match pending {
+        Some(u) => u,
+        None => {
+            check_for_update(app).await?;
+            app.state::<AppState>().update.lock().unwrap().clone().ok_or("Rota is up to date.")?
+        }
+    };
+    update.download_and_install(|_, _| {}, || {}).await.map_err(err)?;
+    app.restart()
+}
+
+async fn update_loop(app: AppHandle) {
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    loop {
+        if let Err(e) = check_for_update(&app).await {
+            eprintln!("rota: update check failed: {e}");
+        }
+        tokio::time::sleep(Duration::from_secs(6 * 60 * 60)).await;
     }
 }
 
@@ -587,6 +668,9 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     }
     if !accounts.is_empty() {
         menu.append(&PredefinedMenuItem::separator(app)?)?;
+    }
+    if let Some(u) = state.update.lock().unwrap().as_ref() {
+        menu.append(&MenuItem::with_id(app, "update", format!("Update to Rota {}", u.version), true, None::<&str>)?)?;
     }
     menu.append(&MenuItem::with_id(app, "open", "Open Rota", true, None::<&str>)?)?;
     menu.append(&MenuItem::with_id(app, "quit", "Quit Rota", true, None::<&str>)?)?;
@@ -786,6 +870,7 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(tauri_plugin_autostart::Builder::new().arg(HIDDEN_ARG).build())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, _shortcut, event| {
@@ -803,6 +888,7 @@ pub fn run() {
             usage_wake: Arc::new(Notify::new()),
             panel: std::sync::Mutex::new(Panel { anchor: None, height: 420.0, hidden_at: None }),
             glass: std::sync::Mutex::new(HashSet::new()),
+            update: std::sync::Mutex::new(None),
         })
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -824,6 +910,13 @@ pub fn run() {
                     let id = e.id().as_ref().to_string();
                     if id == "open" {
                         show_main(app);
+                    } else if id == "update" {
+                        let app = app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            if let Err(e) = install_pending_update(&app).await {
+                                eprintln!("rota: update failed: {e}");
+                            }
+                        });
                     } else if id == "quit" {
                         app.exit(0);
                     } else if let Some(acc) = id.strip_prefix("switch:") {
@@ -857,6 +950,7 @@ pub fn run() {
             }
             start_watcher(handle.clone(), paths.credentials_file().map(PathBuf::from));
             start_grok_watcher(handle.clone(), grok_auth.clone());
+            tauri::async_runtime::spawn(update_loop(handle.clone()));
             tauri::async_runtime::spawn(usage_loop(handle));
             Ok(())
         })
@@ -902,6 +996,10 @@ pub fn run() {
             fit_panel,
             quit_app,
             window_glass,
+            app_version,
+            update_status,
+            check_update,
+            install_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Rota");

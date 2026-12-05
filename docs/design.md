@@ -305,7 +305,7 @@ Next:
 - Windows: build the installer; signing is optional for one person (steps in the README).
 - Move fully onto Rota: remove T3 Code's per-account providers and any `CLAUDE_CONFIG_DIR` pins.
 - Still open from Step 0: what a running session does after a switch, and whether Claude Code revokes the outgoing login. Daily use will answer both.
-- Auto-update: left out while there's one user building from source. It needs a release host (GitHub Releases) and an update-signing key.
+- Auto-update: done (2026-12-05), see below.
 
 ### Daily-use features (2026-11-27)
 
@@ -336,3 +336,10 @@ Grok Build is open source (github.com/xai-org/grok-build), so its login handling
 - **Signing in.** `grok login` with `GROK_HOME` pointed at a temporary folder, the same isolation trick as `CLAUDE_CONFIG_DIR` for Claude. The new login lands only there; Rota reads it and deletes the folder.
 - **Running sessions.** A running `grok` keeps its login in memory and only adopts a newer one from disk, so sessions started before a switch stay on the old account until restarted, as with Claude. Rota counts them the same way, leaving out any with their own `GROK_HOME`.
 - **One account in use per tool.** Claude and Grok accounts live side by side. Each tool has its own account in use (`active_id` and `grok_active_id`), and a switch for one never touches the other's files.
+
+### Releases and auto-update (2026-12-05)
+
+- **Releases.** Pushing a `v*` tag runs `.github/workflows/release.yml`: it checks the tag matches `tauri.conf.json`, creates a draft release, builds a universal Mac `.dmg` and a Windows NSIS and MSI installer, and publishes the release once both builds succeed.
+- **Mac signing.** CI signs with "Rota Release Signing", a self-signed certificate kept in the repo's secrets. Every release has the same identity, so macOS keeps "Always Allow" for Rota's Keychain items across updates. It isn't notarised, so the first launch after a browser download needs **Open Anyway**; updates are fetched by Rota itself, so they aren't quarantined and open normally. A Developer ID and notarisation would remove that first step.
+- **Updates.** Tauri's updater, driven from Rust. Rota checks `releases/latest/download/latest.json` shortly after it starts and every six hours, then shows **Restart to update** in the main window, Settings and the tray menu. Update files are signed with a separate minisign key (public key in `tauri.conf.json`, private key in the repo's secrets); Rota refuses an update that isn't signed with it. Windows installs in passive mode.
+- **Local builds** don't need either key: updater files are only made in CI, through `src-tauri/tauri.release.conf.json`.

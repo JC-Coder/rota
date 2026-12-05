@@ -60,11 +60,21 @@ The full design, including what was learned by testing against real accounts, is
 
 ## Install
 
-Prebuilt downloads aren't published yet, so for now you build Rota from source. It takes a few minutes.
+Download the latest version from [Releases](https://github.com/JC-Coder/rota/releases/latest):
+
+- **Mac** (macOS 11 or newer, Apple silicon or Intel): `Rota_<version>_universal.dmg`. Open it and drag Rota to Applications.
+- **Windows** (10 or 11): `Rota_<version>_x64-setup.exe`.
+
+You also need [Claude Code](https://docs.claude.com/en/docs/claude-code), [Grok Build](https://github.com/xai-org/grok-build), or both. Rota updates itself from then on: when a new version is out, it shows **Restart to update**.
+
+**First launch on a Mac.** Rota is signed but not yet notarised by Apple, so macOS blocks the first launch with "Apple could not verify Rota". Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. You only do this once; updates open normally.
+
+**First launch on Windows.** SmartScreen may say "Windows protected your PC". Click **More info → Run anyway**.
+
+## Build from source
 
 You need:
 
-- [Claude Code](https://docs.claude.com/en/docs/claude-code), [Grok Build](https://github.com/xai-org/grok-build), or both
 - Rust 1.89 or newer, via [rustup](https://rustup.rs)
 - Node 20+ and pnpm (`npm i -g pnpm`)
 - **Mac:** Xcode Command Line Tools (`xcode-select --install`)
@@ -125,7 +135,7 @@ No. Rota is an independent project and isn't affiliated with or endorsed by Anth
 
 ## Roadmap
 
-- Signed, notarised downloads and auto-update
+- Notarised Mac downloads, so the first launch needs no extra step
 - Codex support, using the same keep-the-folder, swap-the-login approach
 - Other coding agents that have accounts and usage limits
 

@@ -98,3 +98,8 @@ export interface OldFolder {
   usedBy: string[];
   removable: boolean;
 }
+
+export interface UpdateInfo {
+  version: string;
+  notes: string | null;
+}

@@ -59,6 +59,13 @@ On a Mac, the core tests include Keychain round trips that write and delete thei
 - Commit messages follow [Conventional Commits](https://www.conventionalcommits.org) (`feat:`, `fix:`, `docs:` and so on).
 - UI copy is short and plain. Say what happened and what to do next.
 
+## Releasing
+
+1. Bump the version in `src-tauri/tauri.conf.json`, the root `Cargo.toml` and `package.json`.
+2. Commit, then tag and push: `git tag v0.2.0 && git push origin main v0.2.0`.
+
+The [Release workflow](.github/workflows/release.yml) builds the Mac and Windows installers, signs the update files, and publishes the release. Installed copies of Rota find it within six hours and offer **Restart to update**. The workflow stops if the tag doesn't match the version in `tauri.conf.json`.
+
 ## Branding
 
 The icon sources are in [branding/](branding). To regenerate the app icons after changing them:

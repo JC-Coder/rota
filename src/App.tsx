@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, LayoutGroup, motion } from "motion/react";
 import { Eye, EyeOff, Plus, Settings2, X } from "lucide-react";
 import { apiPromise, errorText, type RotaApi } from "./api";
-import type { Account, AccountColor, Importable, OldFolder, Settings, SetupIssue, Stale, SyncOutcome, Tool, ToolStatus } from "./types";
+import type { Account, AccountColor, Importable, OldFolder, Settings, SetupIssue, Stale, SyncOutcome, Tool, ToolStatus, UpdateInfo } from "./types";
 import { COLORS, TOOLS, TOOL_LABEL } from "./types";
 import { BenchRow, Button, OnShift, ToolHeading, type ActionHandlers } from "./components";
 import { AddSheet, type Prefill } from "./AddSheet";
@@ -49,6 +49,10 @@ export default function App() {
   const [stale, setStale] = useState<Record<Tool, Stale | null>>({ claude: null, grok: null });
   const [staleDismissed, setStaleDismissed] = useState<Record<Tool, boolean>>({ claude: false, grok: false });
   const [folders, setFolders] = useState<OldFolder[]>([]);
+  const [update, setUpdate] = useState<UpdateInfo | null>(null);
+  const [installing, setInstalling] = useState(false);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+  const [version, setVersion] = useState("");
   const [, tick] = useState(0);
   const toastTimer = useRef<number | undefined>(undefined);
 
@@ -83,6 +87,8 @@ export default function App() {
       a.autostartEnabled().then(setAutostart).catch(() => {});
       a.claudeStatus().then(setClaude).catch(() => setClaude({ path: null }));
       a.grokStatus().then(setGrok).catch(() => setGrok({ path: null }));
+      a.updateStatus().then(setUpdate).catch(() => {});
+      a.appVersion().then(setVersion).catch(() => {});
       checkStale(a);
     });
   }, [reload, checkStale]);
@@ -136,6 +142,7 @@ export default function App() {
       reload(api);
       if (o.kind === "restored" || o.kind === "unknownLogin") setNotice(o);
     });
+    const offUpdate = api.onUpdate(setUpdate);
     const offTarget = api.onOpenTarget((t) => {
       setAdding(false);
       if (t === "settings") {
@@ -151,10 +158,23 @@ export default function App() {
     return () => {
       offChange();
       offSync();
+      offUpdate();
       offTarget();
       window.clearInterval(t);
     };
   }, [api, reload, checkStale]);
+
+  const installUpdate = async () => {
+    if (!api) return;
+    setInstalling(true);
+    setUpdateError(null);
+    try {
+      await api.installUpdate();
+    } catch (e) {
+      setUpdateError(errorText(e));
+    }
+    setInstalling(false);
+  };
 
   const hidden = settings?.hideDetails ?? false;
   const shown = useMemo(() => (hidden && accounts ? accounts.map(hideAccount) : accounts), [accounts, hidden]);
@@ -332,6 +352,18 @@ export default function App() {
         )}
       </AnimatePresence>
 
+      {update && (
+        <div className="mb-4 flex items-center gap-3 rounded-xl border border-line bg-surface px-4 py-3 text-[13px]" role="status">
+          <p className="flex-1">
+            <span className="font-semibold">Rota {update.version} is ready.</span>
+            {updateError && <span className="text-alert"> {updateError}</span>}
+          </p>
+          <Button variant="solid" onClick={installUpdate} disabled={installing}>
+            {installing ? "Updating…" : "Restart to update"}
+          </Button>
+        </div>
+      )}
+
       {TOOLS.filter((t) => {
         const status = t === "grok" ? grok : claude;
         return status && !status.path && (accounts ?? []).some((a) => a.tool === t);
@@ -496,6 +528,19 @@ export default function App() {
             throw errorText(e);
           });
         }}
+        version={version}
+        update={update}
+        installing={installing}
+        updateError={updateError}
+        onCheckUpdate={async () => {
+          if (!api) return null;
+          const found = await api.checkUpdate().catch((e) => {
+            throw errorText(e);
+          });
+          setUpdate(found);
+          return found;
+        }}
+        onInstallUpdate={installUpdate}
         claudePath={claude === undefined ? undefined : claude.path}
         grokPath={grok?.path}
         issues={issues}

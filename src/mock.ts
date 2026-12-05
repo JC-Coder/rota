@@ -191,6 +191,22 @@ export const mockApi: RotaApi = {
   async windowGlass() {
     return false;
   },
+  async appVersion() {
+    return "0.1.0";
+  },
+  async updateStatus() {
+    return null;
+  },
+  async checkUpdate() {
+    await wait(800);
+    return null;
+  },
+  async installUpdate() {
+    await wait(1500);
+  },
+  onUpdate() {
+    return () => {};
+  },
   onOpenTarget() {
     return () => {};
   },

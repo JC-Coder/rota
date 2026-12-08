@@ -343,3 +343,10 @@ Grok Build is open source (github.com/xai-org/grok-build), so its login handling
 - **Mac signing.** CI signs with "Rota Release Signing", a self-signed certificate kept in the repo's secrets. Every release has the same identity, so macOS keeps "Always Allow" for Rota's Keychain items across updates. It isn't notarised, so the first launch after a browser download needs **Open Anyway**; updates are fetched by Rota itself, so they aren't quarantined and open normally. A Developer ID and notarisation would remove that first step.
 - **Updates.** Tauri's updater, driven from Rust. Rota checks `releases/latest/download/latest.json` shortly after it starts and every six hours, then shows **Restart to update** in the main window, Settings and the tray menu. Update files are signed with a separate minisign key (public key in `tauri.conf.json`, private key in the repo's secrets); Rota refuses an update that isn't signed with it. Windows installs in passive mode.
 - **Local builds** don't need either key: updater files are only made in CI, through `src-tauri/tauri.release.conf.json`.
+
+### Linux (2026-12-08)
+
+- **Linux builds** for `x86_64` and `arm64`: AppImage, `.deb` and `.rpm`, all updating themselves. Saved logins go in the Secret Service (GNOME Keyring or KWallet), and Claude Code's live login is `~/.claude/.credentials.json`, as on Windows. See [ADR 0012](adr/0012-linux-support.md).
+- **No tray panel on Linux.** The tray menu is the quick switcher, since AppIndicator sends no click events ([ADR 0013](adr/0013-no-tray-panel-on-linux.md)). **No built-in shortcut on Wayland**: a desktop shortcut that runs Rota does the same job ([ADR 0014](adr/0014-no-global-shortcut-on-wayland.md)).
+- **`latest.json` is now written once** by the release's publish job, so parallel builds can't drop each other's platforms ([ADR 0011](adr/0011-releases-and-signed-updates.md)).
+- From here on, decisions go in [adr/](adr/README.md) and the rules they add up to in [architecture.md](architecture.md).

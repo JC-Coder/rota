@@ -10,6 +10,8 @@ Thanks for helping out. Rota handles people's logins, so the bar for changes to 
 | `src-tauri` | The Tauri app: windows, tray, notifications, and the commands the UI calls. |
 | `src` | The React UI. `src/mock.ts` provides sample data when it runs outside Tauri. |
 | `landing` | The landing page, a small Vite site (`pnpm dev` / `pnpm build` inside `landing`). |
+| `docs/architecture.md` | How the parts connect, the rules every change keeps, and checklists for adding a command, setting, tool or platform. |
+| `docs/adr` | One record per architecture decision. Write a new one before breaking a rule in `architecture.md`. |
 | `docs/design.md` | How Rota works and what was learned testing against real accounts. Read it before changing the core. |
 
 ## Run it
@@ -64,7 +66,7 @@ On a Mac, the core tests include Keychain round trips that write and delete thei
 1. Bump the version in `src-tauri/tauri.conf.json`, the root `Cargo.toml` and `package.json`.
 2. Commit, then tag and push: `git tag v0.2.0 && git push origin main v0.2.0`.
 
-The [Release workflow](.github/workflows/release.yml) builds the Mac and Windows installers, signs the update files, and publishes the release. Installed copies of Rota find it within six hours and offer **Restart to update**. The workflow stops if the tag doesn't match the version in `tauri.conf.json`.
+The [Release workflow](.github/workflows/release.yml) builds the Mac, Windows and Linux installers, signs the update files, and publishes the release. Installed copies of Rota find it within six hours and offer **Restart to update**. The workflow stops if the tag doesn't match the version in `tauri.conf.json`.
 
 ## Branding
 

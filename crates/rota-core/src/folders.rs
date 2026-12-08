@@ -76,13 +76,15 @@ pub fn move_to_trash(path: &str, data: &StoreData, running: &[Session]) -> Resul
     if !f.removable {
         return Err(Error::Message("Add this folder's account to Rota first, so its login isn't lost.".into()));
     }
-    let mut ctx = trash::TrashContext::default();
+    let ctx = trash::TrashContext::default();
     #[cfg(target_os = "macos")]
-    {
+    let ctx = {
         // Finder's way asks for permission to control Finder; this one doesn't.
         use trash::macos::{DeleteMethod, TrashContextExtMacos};
+        let mut ctx = ctx;
         ctx.set_delete_method(DeleteMethod::NsFileManager);
-    }
+        ctx
+    };
     ctx.delete(&dir).map_err(|e| Error::Message(format!("Couldn't move {} to the Trash: {e}", dir.display())))?;
     if let live::CredStore::Keychain { .. } = ClaudePaths::for_config_dir(&dir).credentials {
         let _ = live::delete_credentials(&ClaudePaths::for_config_dir(&dir).credentials);

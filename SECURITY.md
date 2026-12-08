@@ -10,15 +10,15 @@ You'll get a reply within a few days. Once a fix is out, you'll be credited in t
 
 ## What's in scope
 
-- Saved logins leaking out of macOS Keychain or Windows Credential Manager, or being written anywhere else in plain text
+- Saved logins leaking out of macOS Keychain, Windows Credential Manager or the Linux Secret Service, or being written anywhere else in plain text
 - Logins reaching the web UI, logs or notifications
 - A switch that leaves Claude Code or Grok Build with the wrong login, or loses a renewed login
 - Anything that lets another app or website talk to Rota's commands
 
 ## How Rota handles logins
 
-- Saved logins live only in the OS credential store, under Rota's own items.
+- Saved logins live only in the OS credential store (macOS Keychain, Windows Credential Manager or the Linux Secret Service), under Rota's own items. If it can't be reached, Rota stops with an error rather than falling back to a file.
 - Only the Rust core reads or writes them. The web UI gets account names, emails and usage, never tokens.
 - On a Mac, logins go to the `security` tool on stdin, so they never appear in the process list.
 - Inside Grok Build's `auth.json`, Rota changes only the login and never your xAI API key.
-- Rota talks only to Anthropic's and xAI's own endpoints, to renew logins and read usage. It has no server and sends no analytics.
+- Rota talks only to Anthropic's and xAI's own endpoints, to renew logins and read usage, and to GitHub to check for signed updates. It has no server and sends no analytics.

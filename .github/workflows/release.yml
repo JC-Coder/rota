@@ -53,6 +53,14 @@ jobs:
             os: windows-latest
             targets: ""
             args: --config src-tauri/tauri.release.conf.json
+          - name: Linux (x64)
+            os: ubuntu-22.04
+            targets: ""
+            args: --config src-tauri/tauri.release.conf.json
+          - name: Linux (arm64)
+            os: ubuntu-22.04-arm
+            targets: ""
+            args: --config src-tauri/tauri.release.conf.json
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -66,6 +74,24 @@ jobs:
         with:
           targets: ${{ matrix.targets }}
       - uses: Swatinem/rust-cache@v2
+      - name: Install Linux Tauri dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libxdo-dev \
+            libdbus-1-dev \
+            libssl-dev \
+            patchelf \
+            rpm \
+            build-essential \
+            curl \
+            wget \
+            file
+
       - run: pnpm install --frozen-lockfile
 
       # Self-signed, so the identity stays the same across releases and macOS keeps
@@ -96,7 +122,9 @@ jobs:
         with:
           releaseId: ${{ needs.create.outputs.id }}
           args: ${{ matrix.args }}
-          updaterJsonPreferNsis: true
+          # The builds run in parallel, and each one rewriting latest.json can drop the
+          # others' platforms, so the publish job writes it once from the signatures.
+          uploadUpdaterJson: false
 
   publish:
     name: Publish release
@@ -107,7 +135,45 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ID: ${{ needs.create.outputs.id }}
         run: |
-          assets=$(gh api "repos/$GITHUB_REPOSITORY/releases/$ID" --jq '[.assets[].name] | join("\n")')
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          base="https://github.com/$repo/releases/download/$GITHUB_REF_NAME"
+          assets=$(gh api "repos/$repo/releases/$ID" --jq '.assets[] | "\(.id) \(.name)"')
           echo "$assets"
-          echo "$assets" | grep -q 'latest.json' || { echo "No latest.json on the release"; exit 1; }
-          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$ID" -F draft=false -f make_latest=true > /dev/null
+
+          platforms='{}'
+          while read -r id name; do
+            case "$name" in *.sig) ;; latest.json) gh api -X DELETE "repos/$repo/releases/assets/$id" < /dev/null; continue ;; *) continue ;; esac
+            file=${name%.sig}
+            case "$file" in
+              *.app.tar.gz) keys="darwin-aarch64 darwin-x86_64 darwin-aarch64-app darwin-x86_64-app" ;;
+              *-setup.exe) keys="windows-x86_64 windows-x86_64-nsis" ;;
+              *.msi) keys="windows-x86_64-msi" ;;
+              *_amd64.AppImage) keys="linux-x86_64 linux-x86_64-appimage" ;;
+              *_aarch64.AppImage) keys="linux-aarch64 linux-aarch64-appimage" ;;
+              *_amd64.deb) keys="linux-x86_64-deb" ;;
+              *_arm64.deb) keys="linux-aarch64-deb" ;;
+              *.x86_64.rpm) keys="linux-x86_64-rpm" ;;
+              *.aarch64.rpm) keys="linux-aarch64-rpm" ;;
+              *) echo "Unknown signature $name"; exit 1 ;;
+            esac
+            sig=$(gh api -H "Accept: application/octet-stream" "repos/$repo/releases/assets/$id" < /dev/null)
+            for key in $keys; do
+              platforms=$(jq --arg k "$key" --arg url "$base/$file" --arg sig "$sig" '.[$k] = {signature: $sig, url: $url}' <<< "$platforms")
+            done
+          done <<< "$assets"
+
+          missing=0
+          for key in darwin-aarch64 darwin-x86_64 windows-x86_64 windows-x86_64-msi \
+            linux-x86_64 linux-x86_64-deb linux-x86_64-rpm linux-aarch64 linux-aarch64-deb linux-aarch64-rpm; do
+            jq -e --arg k "$key" 'has($k)' <<< "$platforms" > /dev/null || { echo "No update for $key"; missing=1; }
+          done
+          [ "$missing" = 0 ]
+
+          jq -n --arg v "${GITHUB_REF_NAME#v}" --arg d "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson p "$platforms" \
+            '{version: $v, notes: "", pub_date: $d, platforms: $p}' > "$RUNNER_TEMP/latest.json"
+          jq 'del(.platforms[].signature)' "$RUNNER_TEMP/latest.json"
+          gh api -X POST -H "Content-Type: application/json" \
+            "https://uploads.github.com/repos/$repo/releases/$ID/assets?name=latest.json" \
+            --input "$RUNNER_TEMP/latest.json" > /dev/null
+          gh api -X PATCH "repos/$repo/releases/$ID" -F draft=false -f make_latest=true > /dev/null

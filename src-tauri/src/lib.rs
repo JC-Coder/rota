@@ -715,6 +715,11 @@ fn apply_shortcut(app: &AppHandle, shortcut: &str) -> Result<(), String> {
     if shortcut.is_empty() {
         return Ok(());
     }
+    // Registration "succeeds" on Wayland but the keys only arrive while an X11 app is focused.
+    #[cfg(target_os = "linux")]
+    if std::env::var("XDG_SESSION_TYPE").is_ok_and(|t| t == "wayland") || std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        return Err("Wayland doesn't let apps set global shortcuts. Add one in your desktop's keyboard settings that runs Rota instead; it brings the open window forward.".into());
+    }
     shortcuts
         .register(shortcut)
         .map_err(|e| format!("Couldn't use that shortcut ({e}). Another app may already have it."))
@@ -733,6 +738,7 @@ fn apply_theme(app: &AppHandle, theme: &str) {
 
 // ---------- panel ----------
 
+#[cfg(not(target_os = "linux"))]
 fn create_panel(app: &AppHandle) -> tauri::Result<()> {
     let w = tauri::WebviewWindowBuilder::new(app, PANEL, tauri::WebviewUrl::default())
         .title("Rota")
@@ -940,6 +946,9 @@ pub fn run() {
             if let Some(main) = handle.get_webview_window("main") {
                 apply_glass(&handle, &main);
             }
+            // Linux uses the native AppIndicator tray menu directly and Wayland blocks
+            // absolute window positioning, so skip the floating popover panel there.
+            #[cfg(not(target_os = "linux"))]
             create_panel(&handle)?;
             apply_theme(&handle, &prefs.theme);
 

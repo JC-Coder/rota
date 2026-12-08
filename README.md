@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2fc0ab" alt="MIT license"></a>
-  <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows-555" alt="macOS and Windows">
+  <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-555" alt="macOS, Windows and Linux">
   <img src="https://img.shields.io/badge/built%20with-Rust%20%2B%20Tauri%202-555" alt="Built with Rust and Tauri 2">
   <a href="https://github.com/JC-Coder/rota/actions/workflows/ci.yml"><img src="https://github.com/JC-Coder/rota/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
 </p>
@@ -30,7 +30,7 @@ Rota takes the other route. Every app keeps using the default folder (`~/.claude
 
 | Tool | What Rota swaps | What it never touches |
 |---|---|---|
-| Claude Code | The Claude login (Keychain on Mac, `~/.claude/.credentials.json` on Windows) and the account details in `~/.claude.json` | History, projects, skills, plugins, settings, MCP tool logins |
+| Claude Code | The Claude login (Keychain on Mac, `~/.claude/.credentials.json` on Windows and Linux) and the account details in `~/.claude.json` | History, projects, skills, plugins, settings, MCP tool logins |
 | Grok Build | The session login in `~/.grok/auth.json` | Your xAI API key in the same file, `config.toml`, sessions, MCP tool logins |
 
 ## What it does
@@ -52,7 +52,7 @@ Logins are the only thing Rota touches, so it treats them carefully:
 2. Write the target account's login in one step.
 3. Read it back to check. If anything fails, the previous state is restored and nothing changes.
 
-Saved logins live in **macOS Keychain** or **Windows Credential Manager**, and only Rota's Rust core reads or writes them. They never reach the web UI. Inside each tool's own files, Rota swaps just the login, as the table above shows.
+Saved logins live in **macOS Keychain**, **Windows Credential Manager**, or **Linux Secret Service** (GNOME Keyring / KWallet), and only Rota's Rust core reads or writes them. They never reach the web UI. Inside each tool's own files, Rota swaps just the login, as the table above shows.
 
 Both tools renew their logins in the background, and a renewal replaces the old key for good. So Rota saves every renewal it sees, never renews the login a tool is using right now, and for Grok Build waits on Grok's own `auth.json.lock` before writing, so a renewal in progress is never overwritten. New accounts always sign in through the tool's own login: `claude auth login` or `grok login`.
 
@@ -64,12 +64,15 @@ Download the latest version from [Releases](https://github.com/JC-Coder/rota/rel
 
 - **Mac** (macOS 11 or newer, Apple silicon or Intel): `Rota_<version>_universal.dmg`. Open it and drag Rota to Applications.
 - **Windows** (10 or 11): `Rota_<version>_x64-setup.exe`.
+- **Linux** (`x86_64` or `arm64`): `Rota_<version>_amd64.AppImage` / `Rota_<version>_aarch64.AppImage` (runs on any distro), or the `.deb` (Ubuntu/Debian) / `.rpm` (Fedora/RHEL) package. Updates to the `.deb` and `.rpm` ask for your password.
 
 You also need [Claude Code](https://docs.claude.com/en/docs/claude-code), [Grok Build](https://github.com/xai-org/grok-build), or both. Rota updates itself from then on: when a new version is out, it shows **Restart to update**.
 
 **First launch on a Mac.** Rota is signed but not yet notarised by Apple, so macOS blocks the first launch with "Apple could not verify Rota". Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. You only do this once; updates open normally.
 
 **First launch on Windows.** SmartScreen may say "Windows protected your PC". Click **More info → Run anyway**.
+
+**First launch on Linux.** For the `.AppImage`, make it executable first (`chmod +x Rota_*.AppImage`). Saved logins require a running Secret Service keyring (such as GNOME Keyring or KWallet, included by default on Ubuntu/GNOME and KDE). On Wayland, apps can't set global shortcuts, so add one in your desktop's keyboard settings that runs Rota.
 
 ## Build from source
 
@@ -79,6 +82,7 @@ You need:
 - Node 20+ and pnpm (`npm i -g pnpm`)
 - **Mac:** Xcode Command Line Tools (`xcode-select --install`)
 - **Windows:** Visual Studio Build Tools with "Desktop development with C++", and WebView2 (built into Windows 11)
+- **Linux (Debian/Ubuntu):** `sudo apt install build-essential curl wget file libssl-dev libdbus-1-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev patchelf rpm`
 
 ### Mac
 
@@ -103,9 +107,19 @@ pnpm tauri build
 
 The installers land in `target/release/bundle/nsis` and `target/release/bundle/msi`. An installer built on your own PC doesn't need signing. If you want to sign it anyway, see [Signing on Windows](CONTRIBUTING.md#signing-on-windows).
 
+### Linux
+
+```sh
+git clone https://github.com/JC-Coder/rota.git && cd rota
+pnpm install
+pnpm tauri build
+```
+
+The packages land in `target/release/bundle/appimage`, `target/release/bundle/deb` and `target/release/bundle/rpm`.
+
 ## Using it
 
-Rota lives in the menu bar (the system tray on Windows). Click the icon for a compact panel with your meters and switch buttons; right-click for a plain menu. Closing the main window keeps Rota running.
+Rota lives in the menu bar (the system tray on Windows and Linux). Click the icon for a compact panel with your meters and switch buttons; right-click for a plain menu. On Linux, clicking the icon opens the menu. Closing the main window keeps Rota running.
 
 In Settings (the gear button), it's worth doing three things once:
 

@@ -36,25 +36,25 @@ impl KeyringVault {
     }
 
     fn named(&self, user: &str) -> Result<keyring::Entry> {
-        keyring::Entry::new(&self.service, user).map_err(|e| Error::Vault(e.to_string()))
+        keyring::Entry::new(&self.service, user).map_err(vault_err)
     }
 
     fn read(entry: &keyring::Entry) -> Result<Option<String>> {
         match entry.get_password() {
             Ok(s) => Ok(Some(s)),
             Err(keyring::Error::NoEntry) => Ok(None),
-            Err(e) => Err(Error::Vault(e.to_string())),
+            Err(e) => Err(vault_err(e)),
         }
     }
 
     fn set_one(entry: &keyring::Entry, value: &str) -> Result<()> {
-        entry.set_password(value).map_err(|e| Error::Vault(e.to_string()))
+        entry.set_password(value).map_err(vault_err)
     }
 
     fn remove(entry: &keyring::Entry) -> Result<()> {
         match entry.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(e) => Err(Error::Vault(e.to_string())),
+            Err(e) => Err(vault_err(e)),
         }
     }
 
@@ -68,6 +68,16 @@ impl KeyringVault {
         }
         Ok(())
     }
+}
+
+fn vault_err(e: keyring::Error) -> Error {
+    #[cfg(target_os = "linux")]
+    if matches!(e, keyring::Error::PlatformFailure(_) | keyring::Error::NoStorageAccess(_)) {
+        return Error::Vault(format!(
+            "{e} (make sure a Secret Service keyring like GNOME Keyring or KWallet is running and unlocked)"
+        ));
+    }
+    Error::Vault(e.to_string())
 }
 
 fn piece_count(main: &str) -> Option<usize> {

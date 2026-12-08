@@ -2,6 +2,7 @@
 // global-shortcut plugin parses.
 
 export const isMac = /Mac|iPhone|iPad/.test(navigator.userAgent);
+const isWindows = /Windows/.test(navigator.userAgent);
 
 const NAMED: Record<string, string> = {
   Space: "Space",
@@ -54,5 +55,5 @@ export function shortcutLabel(accelerator: string): string {
   const key = parts.pop() ?? "";
   const keyLabel = KEY_LABELS[key] ?? key;
   if (isMac) return parts.map((m) => MAC_SYMBOLS[m] ?? m).join("") + keyLabel;
-  return [...parts.map((m) => (m === "Control" ? "Ctrl" : m === "Super" ? "Win" : m)), keyLabel].join("+");
+  return [...parts.map((m) => (m === "Control" ? "Ctrl" : m === "Super" ? (isWindows ? "Win" : "Super") : m)), keyLabel].join("+");
 }

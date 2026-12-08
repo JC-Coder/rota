@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { Check, Trash2, X } from "lucide-react";
 import type { Importable, OldFolder, Settings, SetupIssue, Theme, UpdateInfo } from "./types";
 import { Button, Toggle } from "./components";
-import { shortcutLabel, toAccelerator } from "./shortcut";
+import { isMac, shortcutLabel, toAccelerator } from "./shortcut";
 import { HIDDEN } from "./format";
 
 const CHECK_EVERY = [2, 5, 10, 15, 30];
@@ -93,7 +93,7 @@ export function SettingsSheet(p: {
                   <>
                     <Section title="General">
                       {p.autostart !== null && (
-                        <Row label="Start Rota when you log in" hint="It waits in the menu bar and keeps your saved logins up to date.">
+                        <Row label="Start Rota when you log in" hint={`It waits in the ${isMac ? "menu bar" : "system tray"} and keeps your saved logins up to date.`}>
                           <Toggle label="Start Rota when you log in" on={p.autostart} onChange={(on) => p.onAutostart(on).catch((e) => setError(String(e)))} />
                         </Row>
                       )}

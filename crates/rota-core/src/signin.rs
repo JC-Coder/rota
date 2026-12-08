@@ -50,7 +50,15 @@ pub fn find_claude() -> Option<PathBuf> {
 pub(crate) fn from_login_shell(program: &str) -> Option<PathBuf> {
     use std::time::{Duration, Instant};
 
-    let shell = std::env::var_os("SHELL").unwrap_or_else(|| "/bin/zsh".into());
+    let shell = std::env::var_os("SHELL").unwrap_or_else(|| {
+        if cfg!(target_os = "macos") {
+            "/bin/zsh".into()
+        } else if Path::new("/bin/bash").is_file() {
+            "/bin/bash".into()
+        } else {
+            "/bin/sh".into()
+        }
+    });
     let mut child = std::process::Command::new(shell)
         .args(["-lic", &format!("command -v {program}")])
         .stdin(Stdio::null())

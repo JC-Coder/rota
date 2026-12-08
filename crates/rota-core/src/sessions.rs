@@ -169,7 +169,7 @@ fn app_of(procs: &HashMap<Pid, Process>, pid: Pid) -> String {
         }
         let stem = exe.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
         if !cfg!(target_os = "macos") && !PASS_THROUGH.contains(&stem.as_str()) {
-            return if stem == "explorer" { "Terminal".into() } else { app_label(&stem) };
+            return if matches!(stem.as_str(), "explorer" | "systemd" | "sshd") { "Terminal".into() } else { app_label(&stem) };
         }
     }
     "Terminal".into()
@@ -186,7 +186,15 @@ fn app_label(name: &str) -> String {
     match base.to_lowercase().as_str() {
         "visual studio code" | "code" | "code helper" => "VS Code".into(),
         "code - insiders" | "visual studio code - insiders" => "VS Code Insiders".into(),
-        "windowsterminal" | "terminal" => "Terminal".into(),
+        "windowsterminal" | "terminal" | "gnome-terminal" | "gnome-terminal-server" | "ptyxis" | "xfce4-terminal" => {
+            "Terminal".into()
+        }
+        "konsole" => "Konsole".into(),
+        "kitty" => "Kitty".into(),
+        "alacritty" => "Alacritty".into(),
+        "ghostty" => "Ghostty".into(),
+        "foot" => "Foot".into(),
+        "tilix" => "Tilix".into(),
         "iterm" | "iterm2" => "iTerm".into(),
         "wezterm-gui" | "wezterm" => "WezTerm".into(),
         "t3 code" | "t3code" => "T3 Code".into(),
@@ -286,6 +294,9 @@ mod tests {
         assert_eq!(app_label("Visual Studio Code"), "VS Code");
         assert_eq!(app_label("T3 Code (Beta)"), "T3 Code");
         assert_eq!(app_label("windowsterminal"), "Terminal");
+        assert_eq!(app_label("gnome-terminal-server"), "Terminal");
+        assert_eq!(app_label("konsole"), "Konsole");
+        assert_eq!(app_label("kitty"), "Kitty");
         assert_eq!(app_label("cursor"), "Cursor");
     }
 }

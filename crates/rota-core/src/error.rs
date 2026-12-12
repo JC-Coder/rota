@@ -40,6 +40,15 @@ pub enum Error {
     #[error("Grok Build is renewing its login. Try again in a moment.")]
     GrokBusy,
 
+    #[error("Codex isn't installed, or Rota can't find it")]
+    CodexNotFound,
+
+    #[error("Codex is busy with its login file. Try again in a moment.")]
+    CodexBusy,
+
+    #[error("Codex is renewing this login, try again in a moment.")]
+    CodexRenewing,
+
     #[error("sign-in didn't finish: {0}")]
     LoginFailed(String),
 
@@ -51,6 +60,12 @@ pub enum Error {
 
     #[error("xAI request failed: {0}")]
     GrokApi(String),
+
+    #[error("OpenAI request failed: {0}")]
+    CodexApi(String),
+
+    #[error("{0}")]
+    CodexUnsupportedStore(String),
 
     #[error("the switch didn't stick, so nothing was changed: {0}")]
     SwitchVerifyFailed(String),

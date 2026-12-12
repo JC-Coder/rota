@@ -12,9 +12,9 @@ export interface Usage {
   fetchedAt: number;
 }
 
-export type Tool = "claude" | "grok";
-export const TOOLS: Tool[] = ["claude", "grok"];
-export const TOOL_LABEL: Record<Tool, string> = { claude: "Claude Code", grok: "Grok Build" };
+export type Tool = "claude" | "grok" | "codex";
+export const TOOLS: Tool[] = ["claude", "grok", "codex"];
+export const TOOL_LABEL: Record<Tool, string> = { claude: "Claude Code", grok: "Grok Build", codex: "Codex" };
 
 export interface Account {
   id: string;
@@ -56,6 +56,7 @@ export interface SetupIssue {
   title: string;
   detail: string;
   fixable: boolean;
+  ignorable: boolean;
 }
 
 export type Theme = "system" | "light" | "dark";
@@ -70,6 +71,7 @@ export interface Settings {
   /** Accelerator such as "Alt+Shift+R"; empty means off. */
   shortcut: string;
   hideDetails: boolean;
+  ignoreAccountDialogCheck: boolean;
 }
 
 export interface ToolStatus {

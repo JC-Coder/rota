@@ -5,6 +5,8 @@ use std::sync::Mutex;
 use serde_json::{Value, json};
 
 use crate::api::{Api, Profile, ProfileAccount, TokenResponse};
+use crate::codex::live::CodexPaths;
+use crate::codex::tests::FakeCodexApi;
 use crate::grok::live::GrokPaths;
 use crate::grok::tests::FakeGrokApi;
 use crate::live::{self, ClaudePaths};
@@ -66,7 +68,7 @@ fn sign_in(tag: &str, uuid: &str) -> SignIn {
 struct Env {
     _dir: tempfile::TempDir,
     paths: ClaudePaths,
-    rota: Rota<FakeApi, FakeGrokApi>,
+    rota: Rota<FakeApi, FakeGrokApi, FakeCodexApi>,
 }
 
 fn env() -> Env {
@@ -80,7 +82,17 @@ fn env() -> Env {
     api.own("acc-a", "A");
     api.own("acc-b", "B");
     let grok_paths = GrokPaths::for_home(dir.path().join("grok"));
-    let rota = Rota::new(paths.clone(), grok_paths, store, Box::new(MemoryVault::default()), api, FakeGrokApi::default());
+    let codex_paths = CodexPaths::for_home(dir.path().join("codex"));
+    let rota = Rota::new(
+        paths.clone(),
+        grok_paths,
+        codex_paths,
+        store,
+        Box::new(MemoryVault::default()),
+        api,
+        FakeGrokApi::default(),
+        FakeCodexApi::default(),
+    );
     Env { _dir: dir, paths, rota }
 }
 

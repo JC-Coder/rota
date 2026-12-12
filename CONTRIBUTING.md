@@ -23,7 +23,7 @@ pnpm install
 pnpm tauri dev
 ```
 
-This runs against your real Claude Code and Grok Build logins. To work on the UI without touching any accounts, run the browser version with sample data:
+This runs against your real Claude Code, Grok Build and Codex logins. To work on the UI without touching any accounts, run the browser version with sample data:
 
 ```sh
 pnpm dev

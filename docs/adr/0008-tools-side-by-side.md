@@ -2,6 +2,8 @@
 
 Status: Accepted · 2026-12-05
 
+Amended by [0015](0015-codex.md): the account in use per tool is one map, not a field per tool.
+
 ## Context
 
 Grok Build has the same shape as Claude Code: one home folder, one login file and standard OAuth renewals. People use both. Codex is likely next.

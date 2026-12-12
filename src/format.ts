@@ -1,5 +1,5 @@
 import type { Account, Stale, UsageLimit } from "./types";
-import { TOOL_LABEL } from "./types";
+import { TOOL_TEXT } from "./tools";
 
 const DAY = 86_400_000;
 
@@ -26,6 +26,14 @@ export function limitLabel(l: UsageLimit): string {
     case "grok_monthly":
       return "This month";
     case "grok_usage":
+      return "Usage";
+    case "codex_5h":
+      return "5-hour";
+    case "codex_weekly":
+      return "Weekly";
+    case "codex_monthly":
+      return "Monthly";
+    case "codex_usage":
       return "Usage";
     default:
       return l.kind.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
@@ -71,6 +79,7 @@ export function loginText(a: Account, now = Date.now()): string {
 export function mainLimits(a: Account): UsageLimit[] {
   const ls = a.lastUsage?.limits ?? [];
   if (a.tool === "grok") return ls.slice(0, 1);
+  if (a.tool === "codex") return ls.slice(0, 2);
   const session = ls.find((l) => l.kind === "session");
   const week = ls.find((l) => l.kind === "weekly_all");
   return [session, week].filter(Boolean) as UsageLimit[];
@@ -104,12 +113,12 @@ const plural = (n: number, one: string, many = `${one}s`) => (n === 1 ? one : ma
 
 /** What a running session of the tool is called: "Claude" sessions, "Grok Build" sessions. */
 export function sessionName(tool: Account["tool"]): string {
-  return tool === "grok" ? TOOL_LABEL.grok : "Claude";
+  return TOOL_TEXT[tool].session;
 }
 
-/** The quiet line shown where a Grok account has no meter. */
+/** The quiet line shown where an account has no meter. */
 export function noMeterText(a: Account): string {
-  return a.lastUsage && a.orgName ? "Usage is managed by your team" : "Usage isn't available yet";
+  return TOOL_TEXT[a.tool].noMeter(!!a.lastUsage, !!a.orgName);
 }
 
 /** "2 Claude sessions are still on Work (VS Code 2). Restart them to use Personal." */

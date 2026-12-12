@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { AnimatePresence, motion } from "motion/react";
 import { X } from "lucide-react";
+import { TOOL_TEXT } from "./tools";
 import { TOOLS, TOOL_LABEL, type AccountColor, type Tool, type ToolStatus } from "./types";
 import { Button, ColorPicker } from "./components";
 import { ToolMissing } from "./ToolMissing";
@@ -101,14 +102,12 @@ export function AddSheet({ open, onOpenChange, defaultColor, prefill, status, wi
                 <div className="mb-5 flex items-start justify-between gap-4">
                   <div>
                     <Dialog.Title className="text-lg font-bold tracking-tight">
-                      {current ? "Add your current login" : `Add a ${tool === "grok" ? "Grok" : "Claude"} account`}
+                      {current ? "Add your current login" : `Add a ${TOOL_TEXT[tool].provider} account`}
                     </Dialog.Title>
                     <Dialog.Description className="mt-1 text-[13px] text-muted">
                       {current
                         ? `Rota saves the login ${label} is using now${email ? ` (${email})` : ""}. No sign-in needed.`
-                        : tool === "grok"
-                          ? "Your browser will open to sign in to Grok. Come back here when you're done."
-                          : "You'll sign in on Claude's website. The login is saved to this account only."}
+                        : TOOL_TEXT[tool].signInPrompt}
                     </Dialog.Description>
                   </div>
                   <Dialog.Close className="grid size-8 place-items-center rounded-lg text-muted hover:bg-sunken hover:text-ink" aria-label="Close">
@@ -126,9 +125,7 @@ export function AddSheet({ open, onOpenChange, defaultColor, prefill, status, wi
                         <span className="relative inline-flex size-3 rounded-full bg-acc" />
                       </span>
                       <p className="text-[13px]">
-                        {tool === "grok"
-                          ? "Finish signing in to Grok in your browser. Rota picks it up automatically."
-                          : `Finish signing in in your browser${email ? ` as ${email}` : ""}. Rota picks it up automatically.`}
+                        {TOOL_TEXT[tool].signInWaiting(email)}
                       </p>
                     </div>
                     <Button onClick={close} className="justify-self-start">Cancel sign-in</Button>
@@ -136,7 +133,7 @@ export function AddSheet({ open, onOpenChange, defaultColor, prefill, status, wi
                 ) : (
                   <div className="grid gap-4">
                     {choices.length > 1 && !prefill && (
-                      <div className="grid grid-cols-2 gap-1 rounded-xl bg-sunken p-1" role="radiogroup" aria-label="Tool">
+                      <div className="grid grid-flow-col auto-cols-fr gap-1 rounded-xl bg-sunken p-1" role="radiogroup" aria-label="Tool">
                         {choices.map((t) => (
                           <button
                             key={t}
@@ -185,7 +182,7 @@ export function AddSheet({ open, onOpenChange, defaultColor, prefill, status, wi
                           <p className="rounded-lg bg-alert/10 px-3 py-2 text-[13px] text-alert" role="alert">{phase.message}</p>
                         )}
                         <Button type="submit" variant="solid" className="mt-1 h-10 justify-center">
-                          {current ? "Add account" : `Sign in with ${tool === "grok" ? "Grok" : "Claude"}`}
+                          {current ? "Add account" : TOOL_TEXT[tool].signInButton}
                         </Button>
                       </form>
                     )}

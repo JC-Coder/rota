@@ -4,6 +4,7 @@
 //! - a `CLAUDE_CONFIG_DIR` environment variable
 //! - VS Code (and forks) `claudeCode.environmentVariables` setting with `CLAUDE_CONFIG_DIR`
 //! - T3 Code provider instances with their own `homePath`
+//! - a `CODEX_HOME` environment variable, which sends Codex to another folder
 
 use std::ops::Range;
 use std::path::PathBuf;
@@ -15,6 +16,8 @@ use crate::error::{Error, Result, io_err};
 
 const EDITORS: &[&str] = &["Code", "Code - Insiders", "Cursor", "Windsurf", "VSCodium"];
 const VSCODE_KEY: &str = "claudeCode.environmentVariables";
+const ACCOUNT_DIALOG_VAR: &str = "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG";
+const ACCOUNT_DIALOG_ID: &str = "claude:account-dialog";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -24,11 +27,12 @@ pub struct Issue {
     pub title: String,
     pub detail: String,
     pub fixable: bool,
+    pub ignorable: bool,
 }
 
 pub fn check() -> Vec<Issue> {
     let mut out = vec![];
-    if let Some(dir) = user_env_config_dir() {
+    if let Some(dir) = user_env_var("CLAUDE_CONFIG_DIR") {
         out.push(Issue {
             id: "env".into(),
             app: "System".into(),
@@ -37,6 +41,19 @@ pub fn check() -> Vec<Issue> {
                 "Apps started from your desktop use {dir} instead of the default folder. Remove the CLAUDE_CONFIG_DIR environment variable, then sign out and back in to your computer."
             ),
             fixable: false,
+            ignorable: false,
+        });
+    }
+    if let Some(dir) = user_env_var("CODEX_HOME") {
+        out.push(Issue {
+            id: "env:codex".into(),
+            app: "System".into(),
+            title: "CODEX_HOME is set for your user".into(),
+            detail: format!(
+                "Codex uses {dir} instead of ~/.codex, so Rota can't switch its login. Remove the CODEX_HOME environment variable, then sign out and back in to your computer."
+            ),
+            fixable: false,
+            ignorable: false,
         });
     }
     for (app, path) in editor_settings() {
@@ -53,6 +70,7 @@ pub fn check() -> Vec<Issue> {
                     dirs.join(", ")
                 ),
                 fixable: true,
+                ignorable: false,
             });
         }
     }
@@ -66,12 +84,31 @@ pub fn check() -> Vec<Issue> {
                 names.join(", ")
             ),
             fixable: false,
+            ignorable: false,
+        });
+    }
+    if let Some(path) = claude_settings_path()
+        && path.parent().is_some_and(|d| d.is_dir())
+        && !account_dialog_disabled(&path)
+    {
+        out.push(Issue {
+            id: ACCOUNT_DIALOG_ID.into(),
+            app: "Claude Code".into(),
+            title: "Claude Code stops open conversations after a switch".into(),
+            detail: format!(
+                "Claude Code won't continue a conversation that started on another account. Fixing adds {ACCOUNT_DIALOG_VAR} to ~/.claude/settings.json (a backup is kept), so conversations carry on after a switch and their earlier messages are sent under the account in use. It applies to sessions started afterwards, so reload VS Code windows."
+            ),
+            fixable: true,
+            ignorable: true,
         });
     }
     out
 }
 
 pub fn fix(id: &str) -> Result<()> {
+    if id == ACCOUNT_DIALOG_ID {
+        return fix_account_dialog();
+    }
     let Some(app) = id.strip_prefix("editor:") else {
         return Err(Error::Unsupported("this one has to be changed by hand"));
     };
@@ -89,16 +126,112 @@ pub fn fix(id: &str) -> Result<()> {
     crate::live::atomic_write(&path, new_text.as_bytes())
 }
 
-/// `CLAUDE_CONFIG_DIR` as desktop apps see it. On Windows that's the saved user and
+fn claude_settings_path() -> Option<PathBuf> {
+    Some(dirs::home_dir()?.join(".claude").join("settings.json"))
+}
+
+fn account_dialog_disabled(path: &std::path::Path) -> bool {
+    let in_file = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .is_some_and(|v| v.pointer(&format!("/env/{ACCOUNT_DIALOG_VAR}")).and_then(Value::as_str) == Some("1"));
+    in_file || user_env_var(ACCOUNT_DIALOG_VAR).as_deref() == Some("1")
+}
+
+fn fix_account_dialog() -> Result<()> {
+    let path = claude_settings_path().ok_or(Error::NoHome)?;
+    let existing = match std::fs::read_to_string(&path) {
+        Ok(t) => Some(t),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(io_err(&path)(e)),
+    };
+    let Some(new_text) = disable_account_dialog(existing.as_deref().unwrap_or(""))? else { return Ok(()) };
+    if let Some(text) = &existing {
+        let backup = path.with_extension("json.rota-backup");
+        if !backup.exists() {
+            std::fs::write(&backup, text).map_err(io_err(&backup))?;
+        }
+    }
+    crate::live::atomic_write(&path, new_text.as_bytes())
+}
+
+/// Set `env.CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG` to "1" in the text of a Claude Code
+/// `settings.json`, touching nothing else. `None` means it was already set.
+fn disable_account_dialog(text: &str) -> Result<Option<String>> {
+    let bad = |source| Error::Json { path: PathBuf::from("settings.json"), source };
+    if text.trim().is_empty() {
+        return Ok(Some(format!("{{\n  \"env\": {{\n    \"{ACCOUNT_DIALOG_VAR}\": \"1\"\n  }}\n}}\n")));
+    }
+    let before: Value = serde_json::from_str(text).map_err(bad)?;
+    let Some(top) = before.as_object() else {
+        return Err(Error::Unsupported("settings.json isn't a JSON object"));
+    };
+    let member = format!("\"{ACCOUNT_DIALOG_VAR}\": \"1\"");
+    let multiline = text.contains('\n');
+    let new_text = match find_value(text, "env") {
+        Some(env) => {
+            let Some(env_obj) = top.get("env").and_then(Value::as_object) else {
+                return Err(Error::Unsupported("\"env\" in settings.json isn't an object"));
+            };
+            if env_obj.get(ACCOUNT_DIALOG_VAR).and_then(Value::as_str) == Some("1") {
+                return Ok(None);
+            }
+            let env_text = &text[env.clone()];
+            if let Some(v) = find_value(env_text, ACCOUNT_DIALOG_VAR) {
+                format!("{}\"1\"{}", &text[..env.start + v.start], &text[env.start + v.end..])
+            } else {
+                let close = env.end - 1;
+                let head = text[env.start..close].trim_end();
+                let key_line = text[..env.start].rfind('\n').map_or(0, |n| n + 1);
+                let key_indent: String = text[key_line..].chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+                let empty = head == "{";
+                let insert = match (env_text.contains('\n'), empty) {
+                    (true, true) => format!("\n{key_indent}  {member}\n{key_indent}"),
+                    (true, false) => format!(",\n{key_indent}  {member}\n{key_indent}"),
+                    (false, true) => format!(" {member} "),
+                    (false, false) => format!(", {member} "),
+                };
+                format!("{}{}{}{}", &text[..env.start], head, insert, &text[close..])
+            }
+        }
+        None => {
+            let close = text.rfind('}').ok_or(Error::Unsupported("settings.json isn't a JSON object"))?;
+            let head = text[..close].trim_end();
+            let empty = head.ends_with('{');
+            let block = |indent: &str| format!("\"env\": {{\n{indent}  {member}\n{indent}}}");
+            let insert = match (multiline, empty) {
+                (true, true) => format!("\n  {}\n", block("  ")),
+                (true, false) => format!(",\n  {}\n", block("  ")),
+                (false, true) => format!(" \"env\": {{ {member} }} "),
+                (false, false) => format!(", \"env\": {{ {member} }}"),
+            };
+            format!("{head}{insert}{}", &text[close..])
+        }
+    };
+    let after: Value = serde_json::from_str(&new_text).map_err(bad)?;
+    let after_env = after.get("env").and_then(Value::as_object);
+    let mut expected_env = top.get("env").and_then(Value::as_object).cloned().unwrap_or_default();
+    expected_env.insert(ACCOUNT_DIALOG_VAR.into(), Value::String("1".into()));
+    let mut expected = top.clone();
+    expected.insert("env".into(), Value::Object(expected_env));
+    if after_env.and_then(|e| e.get(ACCOUNT_DIALOG_VAR)).and_then(Value::as_str) != Some("1")
+        || after.as_object() != Some(&expected)
+    {
+        return Err(Error::Unsupported("couldn't edit settings.json safely"));
+    }
+    Ok(Some(new_text))
+}
+
+/// An environment variable as desktop apps see it. On Windows that's the saved user and
 /// system variables (this process may have been started from a terminal that set it just
 /// for itself). Elsewhere it's this process's environment.
-fn user_env_config_dir() -> Option<String> {
+fn user_env_var(name: &str) -> Option<String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         for key in [r"HKCU\Environment", r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment"] {
             let out = std::process::Command::new("reg")
-                .args(["query", key, "/v", "CLAUDE_CONFIG_DIR"])
+                .args(["query", key, "/v", name])
                 .creation_flags(0x0800_0000)
                 .output()
                 .ok()?;
@@ -115,7 +248,7 @@ fn user_env_config_dir() -> Option<String> {
     }
     #[cfg(not(windows))]
     {
-        std::env::var("CLAUDE_CONFIG_DIR").ok().filter(|v| !v.is_empty())
+        std::env::var(name).ok().filter(|v| !v.is_empty())
     }
 }
 
@@ -156,7 +289,7 @@ fn t3_pinned_providers() -> Option<Vec<String>> {
 /// Folders an app is set to use instead of the default one, with the app's name.
 pub fn pinned_folders() -> Vec<(String, PathBuf)> {
     let mut out = vec![];
-    if let Some(dir) = user_env_config_dir() {
+    if let Some(dir) = user_env_var("CLAUDE_CONFIG_DIR") {
         out.push(("your CLAUDE_CONFIG_DIR setting".into(), expand_home(&dir)));
     }
     for (app, path) in editor_settings() {
@@ -412,5 +545,72 @@ mod tests {
     fn nested_key_with_same_name_is_ignored() {
         let s = r#"{ "x": { "claudeCode.environmentVariables": [ {"name":"CLAUDE_CONFIG_DIR","value":"x"} ] } }"#;
         assert!(pinned_dirs(s).is_none());
+    }
+
+    fn dialog(text: &str) -> String {
+        disable_account_dialog(text).unwrap().unwrap()
+    }
+
+    fn dialog_value(text: &str) -> Value {
+        serde_json::from_str(text).unwrap()
+    }
+
+    #[test]
+    fn dialog_replaces_other_value_only() {
+        let s = "{\n  \"model\": \"opus\",\n  \"env\": {\n    \"CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG\": \"0\",\n    \"A\": \"b\"\n  },\n  \"z\": [1,  2]\n}\n";
+        let out = dialog(s);
+        assert_eq!(out, s.replace("\"0\"", "\"1\""));
+    }
+
+    #[test]
+    fn dialog_already_set_is_none() {
+        let s = r#"{"env":{"CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG":"1"}}"#;
+        assert!(disable_account_dialog(s).unwrap().is_none());
+    }
+
+    #[test]
+    fn dialog_inserts_into_existing_env() {
+        let s = "{\n  \"b\": 1,\n  \"env\": {\n    \"A\": \"b\"\n  },\n  \"a\": [1,  2]\n}\n";
+        let out = dialog(s);
+        assert_eq!(
+            out,
+            "{\n  \"b\": 1,\n  \"env\": {\n    \"A\": \"b\",\n    \"CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG\": \"1\"\n  },\n  \"a\": [1,  2]\n}\n"
+        );
+        assert_eq!(dialog_value(&out)["env"]["A"], "b");
+    }
+
+    #[test]
+    fn dialog_inserts_into_empty_and_inline_env() {
+        for s in ["{\"env\": {}}", "{\n  \"env\": {\n  }\n}", "{\"env\":{\"A\":\"b\"}}"] {
+            let v = dialog_value(&dialog(s));
+            assert_eq!(v["env"]["CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG"], "1");
+        }
+    }
+
+    #[test]
+    fn dialog_adds_env_to_top_level() {
+        let s = "{\n  \"model\": \"opus\",\n  \"hooks\": {\"x\": [1,   2]}\n}\n";
+        let out = dialog(s);
+        assert!(out.starts_with("{\n  \"model\": \"opus\",\n  \"hooks\": {\"x\": [1,   2]},\n  \"env\": {"));
+        let v = dialog_value(&out);
+        assert_eq!(v["env"]["CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG"], "1");
+        assert_eq!(v["model"], "opus");
+        assert_eq!(dialog_value(&dialog("{}"))["env"]["CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG"], "1");
+        assert_eq!(dialog_value(&dialog(r#"{"a":1}"#))["a"], 1);
+    }
+
+    #[test]
+    fn dialog_creates_file_content_when_missing() {
+        let out = dialog("");
+        assert_eq!(dialog_value(&out), serde_json::json!({"env": {"CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG": "1"}}));
+    }
+
+    #[test]
+    fn dialog_refuses_bad_json_and_non_object_env() {
+        assert!(disable_account_dialog("{ // note\n \"a\": 1 }").is_err());
+        assert!(disable_account_dialog("not json").is_err());
+        assert!(disable_account_dialog("[1]").is_err());
+        assert!(disable_account_dialog(r#"{"env": "x"}"#).is_err());
+        assert!(disable_account_dialog(r#"{"env": []}"#).is_err());
     }
 }

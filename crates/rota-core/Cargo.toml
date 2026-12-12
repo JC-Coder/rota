@@ -20,6 +20,7 @@ tokio = { version = "1", features = ["process", "sync", "time", "macros", "rt-mu
 uuid = { version = "1", features = ["v4"] }
 sysinfo = { version = "0.40.4", default-features = false, features = ["system"] }
 trash = "5.4.0"
+toml = "0.8"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

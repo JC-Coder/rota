@@ -2,6 +2,8 @@
 
 Status: Accepted · 2026-11-27
 
+Amended by [0018](0018-offer-to-turn-off-claude-account-dialog.md): with the person's consent, Rota writes one key to `~/.claude/settings.json`.
+
 ## Context
 
 The old setup gave each Claude account its own folder (`~/.claude-acc-work` and so on), and every app had to be told which one to use through `CLAUDE_CONFIG_DIR`. T3 Code could be told, so it worked there. VS Code couldn't, so it showed a login screen. History, skills, plugins and MCP tool logins had to be linked between folders by hand.

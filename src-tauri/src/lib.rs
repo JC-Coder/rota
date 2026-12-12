@@ -9,6 +9,9 @@ use std::time::{Duration, Instant};
 
 use rota_core::alerts::Notified;
 use rota_core::api::HttpApi;
+use rota_core::codex::api::HttpCodexApi;
+use rota_core::codex::live::{self as codex_live, CodexPaths};
+use rota_core::codex::signin as codex_signin;
 use rota_core::grok::api::HttpGrokApi;
 use rota_core::grok::live::{self as grok_live, GrokPaths};
 use rota_core::grok::signin as grok_signin;
@@ -29,7 +32,7 @@ use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_updater::{Update, UpdaterExt};
 use tokio::sync::{Mutex, Notify};
 
-type Core = Arc<Rota<HttpApi, HttpGrokApi>>;
+type Core = Arc<Rota<HttpApi, HttpGrokApi, HttpCodexApi>>;
 
 struct AppState {
     core: Core,
@@ -123,6 +126,11 @@ async fn run_grok_sign_in(state: &AppState) -> Result<grok_signin::GrokSignIn, S
     run_cancellable(state, async move { grok_signin::sign_in(&grok).await }).await
 }
 
+async fn run_codex_sign_in(state: &AppState) -> Result<codex_signin::CodexSignIn, String> {
+    let codex = find_codex().await.ok_or_else(|| err(rota_core::Error::CodexNotFound))?;
+    run_cancellable(state, async move { codex_signin::sign_in(&codex).await }).await
+}
+
 #[tauri::command]
 async fn add_account(
     app: AppHandle,
@@ -141,6 +149,10 @@ async fn add_account(
             let s = run_grok_sign_in(&state).await?;
             state.core.add_grok_from_sign_in(&name, &color, s).await
         }
+        Tool::Codex => {
+            let s = run_codex_sign_in(&state).await?;
+            state.core.add_codex_from_sign_in(&name, &color, s).await
+        }
     }
     .map_err(err)?;
     changed(&app);
@@ -153,6 +165,7 @@ async fn import_current(app: AppHandle, state: State<'_, AppState>, tool: Tool, 
     let a = match tool {
         Tool::Claude => state.core.import_live(&name, &color).await,
         Tool::Grok => state.core.import_grok_live(&name, &color).await,
+        Tool::Codex => state.core.import_codex_live(&name, &color).await,
     }
     .map_err(err)?;
     changed(&app);
@@ -183,6 +196,10 @@ async fn relink_account(app: AppHandle, state: State<'_, AppState>, id: String) 
         Tool::Grok => {
             let s = run_grok_sign_in(&state).await?;
             state.core.relink_grok_from_sign_in(&id, s).await
+        }
+        Tool::Codex => {
+            let s = run_codex_sign_in(&state).await?;
+            state.core.relink_codex_from_sign_in(&id, s).await
         }
     }
     .map_err(err)?;
@@ -224,7 +241,7 @@ struct Importable {
 }
 
 /// Logins already on this computer that Rota doesn't have yet: Claude's old
-/// folder-per-account setup and default folder, and the Grok Build login in use.
+/// folder-per-account setup and default folder, and the Grok Build and Codex logins in use.
 #[tauri::command]
 fn find_importable(state: State<'_, AppState>) -> Result<Vec<Importable>, String> {
     let data = state.core.store().load().map_err(err)?;
@@ -274,6 +291,21 @@ fn find_importable(state: State<'_, AppState>) -> Result<Vec<Importable>, String
             tool: Tool::Grok,
         });
     }
+    let codex = state.core.codex_paths();
+    if codex_live::check_storage(codex).is_ok()
+        && let Ok(Some(login)) = codex_live::read_login(codex)
+        && codex_live::refresh_token(&login).is_some()
+        && let Some(id) = codex_live::account_id(&login)
+        && data.by_uuid(Tool::Codex, id).is_none()
+    {
+        out.push(Importable {
+            path: codex.home.to_string_lossy().into(),
+            email: codex_live::email(&login).unwrap_or_default(),
+            suggested_name: String::new(),
+            current: true,
+            tool: Tool::Codex,
+        });
+    }
     Ok(out)
 }
 
@@ -287,6 +319,7 @@ async fn stale_sessions(state: State<'_, AppState>, tool: Tool) -> Result<Stale,
     let (running, default_dir) = match tool {
         Tool::Claude => (tauri::async_runtime::spawn_blocking(sessions::running).await.map_err(err)?, home.join(".claude")),
         Tool::Grok => (tauri::async_runtime::spawn_blocking(sessions::running_grok).await.map_err(err)?, home.join(".grok")),
+        Tool::Codex => (tauri::async_runtime::spawn_blocking(sessions::running_codex).await.map_err(err)?, home.join(".codex")),
     };
     Ok(sessions::stale(&running, &data.switches_for(tool), &live.account.id, &default_dir))
 }
@@ -359,8 +392,19 @@ fn window_glass(window: tauri::Window, state: State<'_, AppState>) -> bool {
 }
 
 #[tauri::command]
-fn setup_checks() -> Vec<rota_core::setup::Issue> {
-    rota_core::setup::check()
+fn setup_checks(state: State<'_, AppState>) -> Vec<rota_core::setup::Issue> {
+    let ignore = state.settings.load().unwrap_or_default().ignore_account_dialog_check;
+    let has_claude = state
+        .core
+        .store()
+        .load()
+        .map(|d| d.accounts.iter().any(|a| a.tool == Tool::Claude))
+        .unwrap_or(false);
+    let mut issues = rota_core::setup::check();
+    if ignore || !has_claude {
+        issues.retain(|i| i.id != "claude:account-dialog");
+    }
+    issues
 }
 
 #[tauri::command]
@@ -391,6 +435,15 @@ async fn find_grok() -> Option<PathBuf> {
 #[tauri::command]
 async fn grok_status() -> ClaudeStatus {
     ClaudeStatus { path: find_grok().await.map(|p| p.to_string_lossy().into()) }
+}
+
+async fn find_codex() -> Option<PathBuf> {
+    tauri::async_runtime::spawn_blocking(codex_signin::find_codex).await.ok().flatten()
+}
+
+#[tauri::command]
+async fn codex_status() -> ClaudeStatus {
+    ClaudeStatus { path: find_codex().await.map(|p| p.to_string_lossy().into()) }
 }
 
 #[tauri::command]
@@ -588,11 +641,54 @@ fn start_grok_watcher(app: AppHandle, auth_file: PathBuf) {
     });
 }
 
+/// The same for Codex's `auth.json`. It may be a symlink, so the real file's folder is
+/// watched too, and the safety poll also keeps looking for `~/.codex` until it appears.
+fn start_codex_watcher(app: AppHandle, paths: CodexPaths) {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<()>();
+    tauri::async_runtime::spawn(async move {
+        // The watchers stop when dropped, so they're kept with the path they watch.
+        let mut watched: Option<(PathBuf, Vec<notify::RecommendedWatcher>)> = None;
+        loop {
+            if paths.home.is_dir() {
+                let target = paths.auth_target();
+                if watched.as_ref().map(|(t, _)| t) != Some(&target) {
+                    let mut fresh = vec![];
+                    let auth = paths.auth_file();
+                    fresh.extend(watch_file(&auth, tx.clone(), false));
+                    let mut wanted = 1;
+                    // Compare parent folders rather than the symlinked file itself, since canonicalize resolves both to target.
+                    let same_target = target
+                        .parent()
+                        .zip(auth.parent())
+                        .is_some_and(|(a, b)| sessions::same_dir(a, b))
+                        && target.file_name() == auth.file_name();
+                    if !same_target {
+                        wanted += 1;
+                        fresh.extend(watch_file(&target, tx.clone(), false));
+                    }
+                    if fresh.len() == wanted {
+                        watched = Some((target, fresh));
+                    }
+                }
+            }
+            sync_tool(app.clone(), Tool::Codex).await;
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(60)) => {}
+                _ = rx.recv() => {
+                    tokio::time::sleep(Duration::from_millis(700)).await;
+                    while rx.try_recv().is_ok() {}
+                }
+            }
+        }
+    });
+}
+
 async fn sync_tool(app: AppHandle, tool: Tool) {
     let core = app.state::<AppState>().core.clone();
     let outcome = match tool {
         Tool::Claude => core.sync_live().await,
         Tool::Grok => core.sync_grok().await,
+        Tool::Codex => core.sync_codex().await,
     };
     match outcome {
         Ok(SyncOutcome::Unchanged) => {}
@@ -645,20 +741,26 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let state = app.state::<AppState>();
     let accounts = state.core.list().unwrap_or_default();
     let settings = state.settings.load().unwrap_or_default();
-    let both = [Tool::Claude, Tool::Grok].iter().all(|t| accounts.iter().any(|v| v.account.tool == *t));
-    for tool in [Tool::Claude, Tool::Grok] {
+    let with_accounts = Tool::ALL.iter().filter(|t| accounts.iter().any(|v| v.account.tool == **t)).count();
+    let mixed = with_accounts > 1;
+    let mut first = true;
+    for tool in Tool::ALL {
         let group: Vec<_> = accounts.iter().filter(|v| v.account.tool == tool).collect();
-        if both {
-            if tool == Tool::Grok {
+        if group.is_empty() {
+            continue;
+        }
+        if mixed {
+            if !first {
                 menu.append(&PredefinedMenuItem::separator(app)?)?;
             }
             menu.append(&MenuItem::with_id(app, format!("header:{tool:?}"), tool.label(), false, None::<&str>)?)?;
         }
+        first = false;
         for v in group {
             let a = &v.account;
             let limit = a.last_usage.as_ref().and_then(|u| match tool {
                 Tool::Claude => u.limits.iter().find(|l| l.kind == "session"),
-                Tool::Grok => u.limits.first(),
+                Tool::Grok | Tool::Codex => u.limits.first(),
             });
             let meter = limit.map(|l| format!("  {:.0}%", l.percent)).unwrap_or_default();
             let name = settings.shown(&a.name);
@@ -860,14 +962,17 @@ pub fn run() {
     let paths = ClaudePaths::default_home().expect("home folder");
     let grok_paths = GrokPaths::default_home().expect("home folder");
     let grok_auth = grok_paths.auth_file();
+    let codex_paths = CodexPaths::default_home().expect("home folder");
     let store = Store::new(Store::default_path().expect("app data folder"));
     let core: Core = Arc::new(Rota::new(
         paths.clone(),
         grok_paths,
+        codex_paths.clone(),
         store,
         Box::new(KeyringVault::new("Rota")),
         HttpApi::new(),
         HttpGrokApi::new(),
+        HttpCodexApi::new(),
     ));
     let settings = SettingsStore::new(SettingsStore::default_path().expect("app data folder"));
     let notified = Notified::new(Notified::default_path().expect("app data folder"));
@@ -959,6 +1064,7 @@ pub fn run() {
             }
             start_watcher(handle.clone(), paths.credentials_file().map(PathBuf::from));
             start_grok_watcher(handle.clone(), grok_auth.clone());
+            start_codex_watcher(handle.clone(), codex_paths.clone());
             tauri::async_runtime::spawn(update_loop(handle.clone()));
             tauri::async_runtime::spawn(usage_loop(handle));
             Ok(())
@@ -994,6 +1100,7 @@ pub fn run() {
             set_autostart,
             claude_status,
             grok_status,
+            codex_status,
             get_settings,
             save_settings,
             test_notification,

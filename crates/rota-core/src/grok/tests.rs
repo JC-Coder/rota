@@ -7,6 +7,8 @@ use serde_json::{Map, Value, json};
 use super::api::{GrokApi, GrokToken, RefreshRequest};
 use super::live::{self, GrokPaths, Session};
 use super::signin::GrokSignIn;
+use crate::codex::live::CodexPaths;
+use crate::codex::tests::FakeCodexApi;
 use crate::store::{Store, Tool};
 use crate::tests::FakeApi;
 use crate::vault::{MemoryVault, Vault};
@@ -85,7 +87,7 @@ struct Env {
     _dir: tempfile::TempDir,
     grok: GrokPaths,
     vault: Arc<MemoryVault>,
-    rota: Rota<FakeApi, FakeGrokApi>,
+    rota: Rota<FakeApi, FakeGrokApi, FakeCodexApi>,
 }
 
 impl Env {
@@ -117,7 +119,17 @@ fn env() -> Env {
     fs::write(grok.auth_file(), r#"{"xai::api_key":{"key":"xai-plain-key"}}"#).unwrap();
     let vault = Arc::new(MemoryVault::default());
     let store = Store::new(dir.path().join("rota").join("accounts.json"));
-    let rota = Rota::new(claude, grok.clone(), store, Box::new(SharedVault(vault.clone())), FakeApi::default(), FakeGrokApi::default());
+    let codex = CodexPaths::for_home(dir.path().join("codex"));
+    let rota = Rota::new(
+        claude,
+        grok.clone(),
+        codex,
+        store,
+        Box::new(SharedVault(vault.clone())),
+        FakeApi::default(),
+        FakeGrokApi::default(),
+        FakeCodexApi::default(),
+    );
     Env { _dir: dir, grok, vault, rota }
 }
 
@@ -180,7 +192,7 @@ async fn a_switch_fails_cleanly_when_the_lock_stays_held() {
 
     assert!(matches!(err, Error::GrokBusy), "{err:?}");
     assert_eq!(fs::read(e.grok.auth_file()).unwrap(), before);
-    assert!(e.rota.store().load().unwrap().grok_active_id.is_none());
+    assert!(e.rota.store().load().unwrap().active_id(Tool::Grok).is_none());
     assert!(e.grok.lock_file().is_file());
 }
 
@@ -201,7 +213,7 @@ async fn switch_saves_the_outgoing_accounts_renewed_login() {
     let views = e.rota.list().unwrap();
     assert!(views.iter().find(|v| v.account.id == a.id).unwrap().is_live);
     assert!(!views.iter().find(|v| v.account.id == b.id).unwrap().is_live);
-    assert_eq!(e.rota.store().load().unwrap().grok_active_id.as_deref(), Some(a.id.as_str()));
+    assert_eq!(e.rota.store().load().unwrap().active_id(Tool::Grok), Some(a.id.as_str()));
 }
 
 #[tokio::test]
@@ -237,7 +249,7 @@ async fn a_failed_write_changes_nothing() {
     }
     assert!(matches!(result, Err(Error::SwitchVerifyFailed(_))), "{result:?}");
     assert_eq!(fs::read(e.grok.auth_file()).unwrap(), before);
-    assert!(e.rota.store().load().unwrap().grok_active_id.is_none());
+    assert!(e.rota.store().load().unwrap().active_id(Tool::Grok).is_none());
 }
 
 #[tokio::test]
@@ -398,7 +410,7 @@ async fn removing_a_grok_account_clears_its_active_marker_and_switches() {
     e.rota.switch(&a.id).await.unwrap();
     e.rota.remove(&a.id).await.unwrap();
     let data = e.rota.store().load().unwrap();
-    assert!(data.grok_active_id.is_none() && data.switches.is_empty());
+    assert!(data.active_id(Tool::Grok).is_none() && data.switches.is_empty());
     assert!(e.vault.get(&a.id).unwrap().is_none());
 }
 
@@ -413,8 +425,8 @@ fn old_accounts_files_load_as_claude() {
     .unwrap();
     let data = Store::new(&path).load().unwrap();
     assert_eq!(data.accounts[0].tool, Tool::Claude);
-    assert_eq!(data.active_id.as_deref(), Some("x"));
-    assert!(data.grok_active_id.is_none());
+    assert_eq!(data.active_id(Tool::Claude), Some("x"));
+    assert!(data.active_id(Tool::Grok).is_none());
     let json = serde_json::to_value(&data.accounts[0]).unwrap();
     assert_eq!(json["tool"], "claude");
 }
@@ -452,8 +464,8 @@ async fn claude_paths_ignore_grok_accounts() {
     assert!(views.iter().find(|v| v.account.id == c.id).unwrap().is_live);
     assert!(!views.iter().find(|v| v.account.id == g.id).unwrap().is_live);
     assert!(matches!(e.rota.sync_live().await.unwrap(), SyncOutcome::Saved { .. } | SyncOutcome::Unchanged));
-    assert_eq!(e.rota.store().load().unwrap().active_id.as_deref(), Some(c.id.as_str()));
-    assert!(e.rota.store().load().unwrap().grok_active_id.is_none());
+    assert_eq!(e.rota.store().load().unwrap().active_id(Tool::Claude), Some(c.id.as_str()));
+    assert!(e.rota.store().load().unwrap().active_id(Tool::Grok).is_none());
 }
 
 #[tokio::test]
@@ -486,7 +498,7 @@ async fn a_busy_lock_during_a_put_back_changes_nothing_and_the_next_sync_retries
     let holder = hold_lock(&e);
     assert!(matches!(e.rota.sync_grok().await.unwrap_err(), Error::GrokBusy));
     assert!(!e.vault.get(&a.id).unwrap().unwrap().contains("ref-a7"));
-    assert_eq!(e.rota.store().load().unwrap().grok_active_id.as_deref(), Some(b.id.as_str()));
+    assert_eq!(e.rota.store().load().unwrap().active_id(Tool::Grok), Some(b.id.as_str()));
     drop(holder);
 
     let out = e.rota.sync_grok().await.unwrap();
@@ -532,4 +544,46 @@ async fn each_tool_keeps_its_own_switch_history() {
     }
     assert_eq!(data.switches_for(Tool::Grok).len(), 20);
     assert_eq!(data.switches.iter().filter(|w| w.id == "claude-account").count(), 1);
+}
+
+#[test]
+fn old_active_fields_move_into_the_map_and_are_not_written_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("accounts.json");
+    fs::write(&path, r#"{"version":1,"accounts":[],"activeId":"c","grokActiveId":"g","switches":[]}"#).unwrap();
+    let store = Store::new(&path);
+    let data = store.load().unwrap();
+    assert_eq!(data.active_id(Tool::Claude), Some("c"));
+    assert_eq!(data.active_id(Tool::Grok), Some("g"));
+    store.save(&data).unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(json["active"], json!({"claude": "c", "grok": "g"}));
+    assert!(json.get("activeId").is_none() && json.get("grokActiveId").is_none());
+}
+
+#[test]
+fn switches_for_keeps_each_tools_switches_apart() {
+    let mut data = crate::store::StoreData::default();
+    for (id, tool) in [("c", Tool::Claude), ("g", Tool::Grok)] {
+        data.accounts.push(crate::store::Account {
+            id: id.into(),
+            tool,
+            name: id.into(),
+            color: "teal".into(),
+            account_uuid: id.into(),
+            email: String::new(),
+            org_name: None,
+            plan: None,
+            oauth_account: json!({}),
+            login_expires_at: None,
+            refresh_expires_at: None,
+            last_usage: None,
+            added_at: 0,
+        });
+    }
+    data.record_switch("c", 1);
+    data.record_switch("g", 2);
+    data.record_switch("c", 3);
+    assert_eq!(data.switches_for(Tool::Claude).iter().map(|w| w.at).collect::<Vec<_>>(), [1, 3]);
+    assert_eq!(data.switches_for(Tool::Grok).iter().map(|w| w.at).collect::<Vec<_>>(), [2]);
 }

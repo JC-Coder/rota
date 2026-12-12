@@ -16,7 +16,7 @@ If a change would break one of these rules, write a new ADR first. Don't quietly
  Rota core (crates/rota-core)  ── vault, live files, vendor APIs, store
      │
      ▼
- OS credential store · ~/.claude · ~/.claude.json · ~/.grok · Anthropic and xAI
+ OS credential store · ~/.claude · ~/.claude.json · ~/.grok · ~/.codex · Anthropic, xAI and OpenAI
 ```
 
 | Part | Owns | Never does |
@@ -34,14 +34,14 @@ If a change would break one of these rules, write a new ADR first. Don't quietly
 These rules protect people's logins. Each one links to the ADR that explains it.
 
 1. **Logins never leave the Rust core.** Saved logins live only in the OS credential store, under Rota's own items. Commands return names, emails, plans, usage and dates, never keys. Nothing that looks like a key goes into logs, notifications or error messages. There is no plain-text fallback when the credential store is unavailable. ([0002](adr/0002-saved-logins-in-os-credential-store.md))
-2. **Only the login changes.** Every app keeps using the tool's default folder. Rota changes the login fields and nothing else. It never touches MCP tool logins, the xAI API key, history or settings. Fields Rota doesn't recognise are kept exactly as they were. ([0001](adr/0001-one-shared-folder-swap-only-the-login.md))
-3. **Every write to a live login is locked, atomic, checked and undoable.** Take the core's lock, snapshot, write to a temp file and swap it in, read it back, and restore the snapshot on any failure. Re-read a file just before writing it, because Claude Code writes `~/.claude.json` often. For Grok Build, also hold Grok's own `auth.json.lock`, and never delete or break it. ([0003](adr/0003-live-writes-locked-atomic-verified.md))
+2. **Only the login changes.** Every app keeps using the tool's default folder. Rota changes the login fields and nothing else. It never touches MCP tool logins, the xAI or OpenAI API key, history or settings. The one exception is `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG` in `~/.claude/settings.json`, written only when the person presses Fix. Fields Rota doesn't recognise are kept exactly as they were. ([0001](adr/0001-one-shared-folder-swap-only-the-login.md), [0018](adr/0018-offer-to-turn-off-claude-account-dialog.md))
+3. **Every write to a live login is locked, atomic, checked and undoable.** Take the core's lock, snapshot, write to a temp file and swap it in, read it back, and restore the snapshot on any failure. Re-read a file just before writing it, because Claude Code writes `~/.claude.json` often. For Grok Build, also hold Grok's own `auth.json.lock`. For Codex, hold `auth.lock` and then `auth.json.lock`, always in that order, against the resolved `auth.json` if it's a symlink. Never delete or break any of these locks. ([0003](adr/0003-live-writes-locked-atomic-verified.md), [0015](adr/0015-codex.md))
 4. **Never renew the login a tool is using right now, and save every renewal before anything else.** A renewal replaces the long-lived key for good. If the new key isn't saved, that account is logged out. ([0004](adr/0004-never-renew-the-live-login.md))
 5. **Sign-ins happen in a throwaway folder.** Run the tool's own login with its home folder pointed at a fresh temp folder. Check whose login came back by account ID, save it to that one account, then delete the folder. Never copy keys out of another tool folder. ([0005](adr/0005-sign-in-in-a-throwaway-folder.md))
-6. **Logins are matched by account ID**, never by name or email text.
+6. **Logins are matched by account ID**, never by name or email text. Codex accounts are matched by the login first (its refresh token), then by the workspace `account_id`, because Codex can change workspace without a new sign-in. ([0017](adr/0017-codex-login-identity-and-renewal-window.md))
 7. **Every renewal of the live login gets saved, and a switch back from an old session gets undone.** That's the watcher's job, and it has to keep running. ([0006](adr/0006-watch-the-live-login.md))
 8. **Each tool has its own account in use.** Switching one tool never touches another tool's files. ([0008](adr/0008-tools-side-by-side.md))
-9. **Rota talks only to the vendors and GitHub.** Network calls go only to Anthropic, xAI and GitHub releases, using the OS certificate store. There's no Rota server and no analytics. When an undocumented endpoint fails, usage shows as unavailable and switching keeps working. ([0010](adr/0010-network-vendor-endpoints-only.md))
+9. **Rota talks only to the vendors and GitHub.** Network calls go only to Anthropic, xAI, OpenAI and GitHub releases, using the OS certificate store. For OpenAI that is `auth.openai.com/oauth/token` and `chatgpt.com/backend-api/wham/usage`, both fixed in code and never read from a login file or environment variable. There's no Rota server and no analytics. When an undocumented endpoint fails, usage shows as unavailable and switching keeps working. ([0010](adr/0010-network-vendor-endpoints-only.md), [0016](adr/0016-openai-endpoints.md))
 10. **Updates must be signed.** Rota refuses an update that isn't signed with the release key. `latest.json` is written once, by the publish job. ([0011](adr/0011-releases-and-signed-updates.md))
 
 ## Where things live
@@ -53,6 +53,7 @@ These rules protect people's logins. Each one links to the ADR that explains it.
 | Claude Code's live login | Keychain item `Claude Code-credentials`, account `$USER` | `~/.claude/.credentials.json` → `claudeAiOauth` | `~/.claude/.credentials.json` → `claudeAiOauth` |
 | Claude Code account details | `~/.claude.json` → `oauthAccount` | same | same |
 | Grok Build's live login | `~/.grok/auth.json` (or `$GROK_HOME`), every entry except `xai::api_key`, guarded by `auth.json.lock` | same | same |
+| Codex's live login | `~/.codex/auth.json` (or `$CODEX_HOME`): `tokens`, `last_refresh` and `agent_identity`, guarded by `auth.lock` and `auth.json.lock` | same | same |
 
 ## How the pieces talk
 
@@ -74,6 +75,7 @@ These rules protect people's logins. Each one links to the ADR that explains it.
 |---|---|---|
 | Claude watcher | Watches the live login and calls `sync_live` once the writes settle (700 ms). | On every file change plus a check every 60 s. On a Mac it checks the Keychain item every 15 s, since that can't be watched. |
 | Grok watcher | The same for `auth.json`, calling `sync_grok`. Keeps looking until `~/.grok` appears. | On every file change plus a check every 60 s. |
+| Codex watcher | The same for `~/.codex/auth.json`, calling `sync_codex`. Also watches the target when `auth.json` is a symlink. | On every file change plus a check every 60 s. |
 | Usage loop | Checks usage for every account, then sends any alerts that are due. | Every 1–60 minutes, as set in Settings (5 by default). It also runs right away when that setting changes. |
 | Update loop | Checks GitHub for a newer signed release. | 10 s after start, then every 6 hours. |
 
@@ -105,9 +107,9 @@ The UI tells platforms apart by `navigator.userAgent`. `isMac` lives in [src/sho
 3. Add the control in `src/SettingsSheet.tsx`.
 4. Add any side effect to `save_settings` in `lib.rs`.
 
-**Adding a tool** (such as Codex). Copy the Grok Build layout:
+**Adding a tool.** Copy the Grok Build or Codex layout:
 1. Create `live`, `signin`, `api` and `usage` modules under `crates/rota-core/src/<tool>/`.
-2. Add a `Tool` variant with its own active account.
+2. Add a `Tool` variant with its own active account. Replace any code that assumes two tools ("Grok, otherwise Claude") with an exhaustive `match` on `Tool`, or a lookup keyed by tool in the UI.
 3. Add a watcher in the shell, and a section in the README's "What Rota swaps" table.
 4. Write an ADR for anything about the tool that breaks the pattern, such as a lock or how its login names the user.
 
@@ -133,4 +135,4 @@ pnpm build
 (cd landing && pnpm build)
 ```
 
-Changes to switching, the vault or sign-in need a test in `crates/rota-core/src/tests.rs` (or `grok/tests.rs`) that covers the failure case. Those tests use `MemoryVault`, `FakeApi` and `FakeGrokApi`, so they never touch real logins. For a real-world check, run `rota-cli` with `--claude-dir`, `--data` and `--vault` pointed at scratch copies.
+Changes to switching, the vault or sign-in need a test in `crates/rota-core/src/tests.rs` (or `grok/tests.rs`, `codex/tests.rs`) that covers the failure case. Those tests use `MemoryVault`, `FakeApi`, `FakeGrokApi` and `FakeCodexApi`, so they never touch real logins. For a real-world check, run `rota-cli` with `--claude-dir`, `--data` and `--vault` pointed at scratch copies.

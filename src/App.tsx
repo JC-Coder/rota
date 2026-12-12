@@ -9,6 +9,7 @@ import { AddSheet, type Prefill } from "./AddSheet";
 import { SettingsSheet } from "./SettingsSheet";
 import { DetailSheet } from "./DetailSheet";
 import { ToolMissing } from "./ToolMissing";
+import { TOOL_NAMES } from "./tools";
 import { HIDDEN, betterAccount, hideAccount, peak, sessionName, staleText } from "./format";
 
 interface Toast {
@@ -17,6 +18,16 @@ interface Toast {
   undo?: () => void;
   tone?: "info" | "alert";
 }
+
+const STATUS_CALL: Record<Tool, (a: RotaApi) => Promise<ToolStatus>> = {
+  claude: (a) => a.claudeStatus(),
+  grok: (a) => a.grokStatus(),
+  codex: (a) => a.codexStatus(),
+};
+
+const loadStatus = (a: RotaApi, t: Tool) => STATUS_CALL[t](a).catch((): ToolStatus => ({ path: null }));
+
+const perTool = <T,>(value: T) => Object.fromEntries(TOOLS.map((t) => [t, value])) as Record<Tool, T>;
 
 const COLLAPSED_KEY = "rota.liveCollapsed";
 
@@ -30,24 +41,29 @@ export default function App() {
   const [issues, setIssues] = useState<SetupIssue[]>([]);
   const [autostart, setAutostart] = useState<boolean | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
-  const [claude, setClaude] = useState<ToolStatus | undefined>(undefined);
-  const [grok, setGrok] = useState<ToolStatus | undefined>(undefined);
+  const [status, setStatus] = useState<Record<Tool, ToolStatus | undefined>>(() => perTool(undefined));
   const [showInstall, setShowInstall] = useState<Tool | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
-  const [liveCollapsed, setLiveCollapsed] = useState(() => {
+  const [liveCollapsed, setLiveCollapsed] = useState<Record<Tool, boolean>>(() => {
     try {
-      return localStorage.getItem(COLLAPSED_KEY) === "1";
+      const raw = localStorage.getItem(COLLAPSED_KEY);
+      if (raw === "1") return perTool(true);
+      if (raw && raw.startsWith("{")) {
+        const saved = JSON.parse(raw) as Partial<Record<Tool, boolean>>;
+        return Object.fromEntries(TOOLS.map((t) => [t, !!saved[t]])) as Record<Tool, boolean>;
+      }
     } catch {
-      return false;
+      // Ignore unreadable storage and start expanded.
     }
+    return perTool(false);
   });
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState<Tool | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
   const [notice, setNotice] = useState<Extract<SyncOutcome, { kind: "restored" | "unknownLogin" }> | null>(null);
   const [switchedAt, setSwitchedAt] = useState(0);
-  const [stale, setStale] = useState<Record<Tool, Stale | null>>({ claude: null, grok: null });
-  const [staleDismissed, setStaleDismissed] = useState<Record<Tool, boolean>>({ claude: false, grok: false });
+  const [stale, setStale] = useState<Record<Tool, Stale | null>>(() => perTool(null));
+  const [staleDismissed, setStaleDismissed] = useState<Record<Tool, boolean>>(() => perTool(false));
   const [folders, setFolders] = useState<OldFolder[]>([]);
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const [installing, setInstalling] = useState(false);
@@ -71,8 +87,8 @@ export default function App() {
   }, [showToast]);
 
   const checkStale = useCallback(async (a: RotaApi) => {
-    const [claude, grok] = await Promise.all(TOOLS.map((t) => a.staleSessions(t).catch(() => null)));
-    const st = { claude, grok };
+    const found = await Promise.all(TOOLS.map((t) => a.staleSessions(t).catch(() => null)));
+    const st = Object.fromEntries(TOOLS.map((t, i) => [t, found[i]])) as Record<Tool, Stale | null>;
     setStale(st);
     return st;
   }, []);
@@ -85,8 +101,9 @@ export default function App() {
       a.findImportable().then(setImportable).catch(() => {});
       a.setupChecks().then(setIssues).catch(() => {});
       a.autostartEnabled().then(setAutostart).catch(() => {});
-      a.claudeStatus().then(setClaude).catch(() => setClaude({ path: null }));
-      a.grokStatus().then(setGrok).catch(() => setGrok({ path: null }));
+      for (const t of TOOLS) {
+        loadStatus(a, t).then((s) => setStatus((cur) => ({ ...cur, [t]: s })));
+      }
       a.updateStatus().then(setUpdate).catch(() => {});
       a.appVersion().then(setVersion).catch(() => {});
       checkStale(a);
@@ -101,6 +118,12 @@ export default function App() {
     return () => window.clearInterval(t);
   }, [api, anyStale, checkStale]);
 
+  const hasClaude = (accounts ?? []).some((a) => a.tool === "claude");
+  useEffect(() => {
+    if (!api || accounts === null) return;
+    api.setupChecks().then(setIssues).catch(() => {});
+  }, [api, hasClaude]);
+
   useEffect(() => {
     if (setupOpen) api?.oldFolders().then(setFolders).catch(() => {});
   }, [api, setupOpen]);
@@ -113,9 +136,9 @@ export default function App() {
 
   const checkTool = async (tool: Tool) => {
     if (!api) return;
-    const status = await (tool === "grok" ? api.grokStatus() : api.claudeStatus());
-    (tool === "grok" ? setGrok : setClaude)(status);
-    if (status.path) {
+    const found = await loadStatus(api, tool);
+    setStatus((cur) => ({ ...cur, [tool]: found }));
+    if (found.path) {
       setShowInstall((t) => (t === tool ? null : t));
       showToast({ text: `Found ${TOOL_LABEL[tool]}. You're all set.` });
     } else {
@@ -125,10 +148,13 @@ export default function App() {
 
   const checkAllTools = async () => {
     if (!api) return;
-    const [c, g] = await Promise.all([api.claudeStatus(), api.grokStatus()]);
-    setClaude(c);
-    setGrok(g);
-    showToast(c.path || g.path ? { text: "Found it. You're all set." } : { text: "Still can't find Claude Code or Grok Build.", tone: "alert" });
+    const found = await Promise.all(TOOLS.map((t) => loadStatus(api, t)));
+    setStatus(Object.fromEntries(TOOLS.map((t, i) => [t, found[i]])) as Record<Tool, ToolStatus>);
+    showToast(
+      found.some((s) => s.path)
+        ? { text: "Found it. You're all set." }
+        : { text: `Still can't find ${TOOL_NAMES}.`, tone: "alert" },
+    );
   };
 
   // Background updates from the app core.
@@ -325,12 +351,22 @@ export default function App() {
         </div>
       </header>
 
-      {issues.some((i) => i.fixable) && !notice && (
+      {issues.some((i) => i.fixable && !i.ignorable) && !notice && (
         <button
           onClick={() => setSetupOpen(true)}
           className="mb-4 w-full rounded-xl border border-line bg-surface px-4 py-3 text-left text-[13px] hover:border-ink/30"
         >
-          <span className="font-semibold">{issues.filter((i) => i.fixable).map((i) => i.app).join(" and ")} won't follow your switches yet.</span>{" "}
+          <span className="font-semibold">{issues.filter((i) => i.fixable && !i.ignorable).map((i) => i.app).join(" and ")} won't follow your switches yet.</span>{" "}
+          <span className="text-muted">Fix it in Settings</span>
+        </button>
+      )}
+
+      {!issues.some((i) => i.fixable && !i.ignorable) && issues.some((i) => i.ignorable) && !notice && (
+        <button
+          onClick={() => setSetupOpen(true)}
+          className="mb-4 w-full rounded-xl border border-line bg-surface px-4 py-3 text-left text-[13px] hover:border-ink/30"
+        >
+          <span className="font-semibold">Claude Code will stop open conversations after a switch.</span>{" "}
           <span className="text-muted">Fix it in Settings</span>
         </button>
       )}
@@ -365,8 +401,8 @@ export default function App() {
       )}
 
       {TOOLS.filter((t) => {
-        const status = t === "grok" ? grok : claude;
-        return status && !status.path && (accounts ?? []).some((a) => a.tool === t);
+        const s = status[t];
+        return s && !s.path && (accounts ?? []).some((a) => a.tool === t);
       }).map((t) => (
         <div key={t} className="mb-4 grid gap-3">
           <div className="flex items-center gap-3 rounded-xl border border-soon/40 bg-soon/10 px-4 py-3 text-[13px]">
@@ -381,13 +417,13 @@ export default function App() {
 
       {accounts === null ? (
         <Skeleton />
-      ) : accounts.length === 0 && claude && grok && !claude.path && !grok.path ? (
+      ) : accounts.length === 0 && TOOLS.every((t) => status[t] && !status[t]?.path) ? (
         <ToolMissing tools={TOOLS} onCheck={checkAllTools} />
       ) : accounts.length === 0 ? (
         <Empty
           importable={importable}
           hidden={hidden}
-          mixed={!!grok?.path || importable.some((i) => i.tool === "grok")}
+          mixed={TOOLS.some((t) => t !== "claude" && status[t]?.path) || importable.some((i) => i.tool !== "claude")}
           onAdd={() => openAdd(null)}
           onAddFound={(i) => openAdd({ name: i.suggestedName, email: i.email, current: i.current, tool: i.tool })}
         />
@@ -404,15 +440,16 @@ export default function App() {
                   <OnShift
                     account={live}
                     onOpen={() => setDetailId(live.id)}
-                    collapsed={liveCollapsed}
+                    collapsed={liveCollapsed[tool]}
                     onToggle={() =>
-                      setLiveCollapsed((c) => {
+                      setLiveCollapsed((cur) => {
+                        const next = { ...cur, [tool]: !cur[tool] };
                         try {
-                          localStorage.setItem(COLLAPSED_KEY, c ? "0" : "1");
+                          localStorage.setItem(COLLAPSED_KEY, JSON.stringify(next));
                         } catch {
                           // Not remembered; the card still toggles.
                         }
-                        return !c;
+                        return next;
                       })
                     }
                     refreshing={refreshing === tool}
@@ -478,7 +515,7 @@ export default function App() {
         onOpenChange={setAdding}
         defaultColor={nextColor}
         prefill={prefill}
-        status={{ claude, grok }}
+        status={status}
         withAccounts={TOOLS.filter((t) => (accounts ?? []).some((a) => a.tool === t))}
         onCheckTool={checkTool}
         onCancel={() => api?.cancelSignIn()}
@@ -522,6 +559,7 @@ export default function App() {
             throw errorText(e);
           });
           setSettings(saved);
+          setIssues(await api.setupChecks().catch(() => issues));
         }}
         onTestNotification={async () => {
           await api?.testNotification().catch((e) => {
@@ -541,8 +579,7 @@ export default function App() {
           return found;
         }}
         onInstallUpdate={installUpdate}
-        claudePath={claude === undefined ? undefined : claude.path}
-        grokPath={grok?.path}
+        status={status}
         issues={issues}
         autostart={autostart}
         onAutostart={async (on) => {
@@ -628,7 +665,7 @@ function Empty({ importable, hidden, mixed, onAdd, onAddFound }: { importable: I
         <h2 className="text-lg font-bold tracking-tight">{mixed ? "Add your first account" : "Add your first Claude account"}</h2>
         <p className="mt-1 text-[13px] text-muted">
           {mixed
-            ? "Rota keeps a login for each account and switches the one Claude Code or Grok Build uses, in the terminal, VS Code and T3 Code alike."
+            ? `Rota keeps a login for each account and switches the one ${TOOL_NAMES} uses, in the terminal, VS Code and T3 Code alike.`
             : "Rota keeps a login for each account and switches the one Claude Code uses, in the terminal, VS Code and T3 Code alike."}{" "}
           Your history, skills and settings stay shared.
         </p>

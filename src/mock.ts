@@ -8,6 +8,8 @@ const D = 24 * H;
 const iso = (ms: number) => new Date(ms).toISOString();
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+const PLAN: Record<Tool, string> = { claude: "Pro", grok: "SuperGrok", codex: "Plus" };
+
 let accounts: Account[] = [
   {
     id: "a1", tool: "claude", name: "Work", color: "teal", accountUuid: "4f6d2a1e-8c3b-4e57-9a0d-2b7c5e19f3a8", email: "sam@northwind.dev",
@@ -38,6 +40,23 @@ let accounts: Account[] = [
     ] },
   },
   {
+    id: "x1", tool: "codex", name: "Codex work", color: "lime", accountUuid: "5c1d8e93-2a47-4b60-9f3e-71d0a8b4c256", email: "sam@northwind.dev",
+    orgName: "Northwind", plan: "Plus", loginExpiresAt: now + 6 * H, refreshExpiresAt: now + 8 * D,
+    addedAt: now - 2 * D, isLive: true,
+    lastUsage: { extraUsageEnabled: false, fetchedAt: now, limits: [
+      { kind: "codex_5h", group: "session", percent: 58, resetsAt: iso(now + 3.1 * H) },
+      { kind: "codex_weekly", group: "weekly", percent: 24, resetsAt: iso(now + 5.2 * D) },
+    ] },
+  },
+  {
+    id: "x2", tool: "codex", name: "Codex personal", color: "orange", accountUuid: "a97f0b36-4d18-4e2c-8b55-c3e6120d9f47", email: "sam.lee@gmail.com",
+    orgName: null, plan: "Go", loginExpiresAt: now + 5 * H, refreshExpiresAt: now + 9 * D,
+    addedAt: now - D, isLive: false,
+    lastUsage: { extraUsageEnabled: false, fetchedAt: now, limits: [
+      { kind: "codex_monthly", group: "monthly", percent: 31, resetsAt: iso(now + 19 * D) },
+    ] },
+  },
+  {
     id: "g1", tool: "grok", name: "Grok work", color: "sky", accountUuid: "0b6e3f52-71d4-4c8a-b1e9-3a5d7c902e14", email: "sam@northwind.dev",
     orgName: "Northwind", plan: "SuperGrok", loginExpiresAt: now + 0.9 * H, refreshExpiresAt: null,
     addedAt: now - 3 * D, isLive: true,
@@ -56,10 +75,12 @@ let accounts: Account[] = [
 ];
 
 let issues: SetupIssue[] = [
-  { id: "editor:Code", app: "VS Code", title: "VS Code is pinned to one account", fixable: true,
+  { id: "editor:Code", app: "VS Code", title: "VS Code is pinned to one account", fixable: true, ignorable: false,
     detail: "Its Claude extension uses C:\\Users\\you\\.claude-acc-work instead of the default folder. Fixing removes that setting (a backup is kept). Reload the window afterwards." },
-  { id: "t3", app: "T3 Code", title: "T3 Code has its own per-account Claude providers", fixable: false,
+  { id: "t3", app: "T3 Code", title: "T3 Code has its own per-account Claude providers", fixable: false, ignorable: false,
     detail: "Claude Work keeps its own login and won't follow Rota. Pick the plain Claude provider in T3 Code to use whichever account Rota has switched to." },
+  { id: "claude:account-dialog", app: "Claude Code", title: "Claude Code stops open conversations after a switch", fixable: true, ignorable: true,
+    detail: "Claude Code won't continue a conversation that started on another account. Fixing adds CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG to ~/.claude/settings.json (a backup is kept), so conversations carry on after a switch and their earlier messages are sent under the account in use. It applies to sessions started afterwards, so reload VS Code windows." },
 ];
 
 let folders: OldFolder[] = [
@@ -77,6 +98,7 @@ let autostart = false;
 let settings: Settings = {
   theme: "system", usageCheckMinutes: 5, notifyUsage: true, usageThreshold: 80,
   notifyLimit: true, notifyLogin: true, shortcut: "", hideDetails: false,
+  ignoreAccountDialogCheck: false,
 };
 
 export const mockApi: RotaApi = {
@@ -98,7 +120,7 @@ export const mockApi: RotaApi = {
     if (cancelled) throw "sign-in didn't finish: cancelled";
     const a: Account = {
       id: crypto.randomUUID(), tool, name: name || email.split("@")[0] || "New account", color,
-      accountUuid: crypto.randomUUID(), email: email || "new.person@example.com", plan: tool === "grok" ? "SuperGrok" : "Pro",
+      accountUuid: crypto.randomUUID(), email: email || "new.person@example.com", plan: PLAN[tool],
       orgName: null, loginExpiresAt: Date.now() + 8 * H, refreshExpiresAt: Date.now() + 30 * D,
       addedAt: Date.now(), isLive: false, lastUsage: null,
     };
@@ -110,7 +132,7 @@ export const mockApi: RotaApi = {
     const email = "sam.k@outlook.com";
     const a: Account = {
       id: crypto.randomUUID(), tool, name: name || email.split("@")[0], color, accountUuid: crypto.randomUUID(),
-      email, plan: "Pro", orgName: null, loginExpiresAt: Date.now() + 8 * H, refreshExpiresAt: Date.now() + 30 * D,
+      email, plan: PLAN[tool], orgName: null, loginExpiresAt: Date.now() + 8 * H, refreshExpiresAt: Date.now() + 30 * D,
       addedAt: Date.now(), isLive: true, lastUsage: null,
     };
     accounts = [...accounts.map((x) => (x.tool === tool ? { ...x, isLive: false } : x)), a];
@@ -142,7 +164,10 @@ export const mockApi: RotaApi = {
     ];
   },
   async setupChecks() {
-    return issues;
+    const hasClaude = accounts.some((a) => a.tool === "claude");
+    return settings.ignoreAccountDialogCheck || !hasClaude
+      ? issues.filter((i) => i.id !== "claude:account-dialog")
+      : issues;
   },
   async fixSetup(id) {
     await wait(300);
@@ -159,6 +184,9 @@ export const mockApi: RotaApi = {
   },
   async grokStatus() {
     return { path: new URLSearchParams(location.search).has("nogrok") ? null : "/Users/you/.grok/bin/grok" };
+  },
+  async codexStatus() {
+    return { path: new URLSearchParams(location.search).has("nocodex") ? null : "/opt/homebrew/bin/codex" };
   },
   async getSettings() {
     return { ...settings };

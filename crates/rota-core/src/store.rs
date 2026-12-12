@@ -1,6 +1,7 @@
 //! Rota's own notes about each account (nothing secret): `accounts.json` in the app
 //! data folder.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -9,19 +10,23 @@ use serde_json::Value;
 use crate::error::{Error, Result, io_err};
 use crate::usage::Usage;
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Tool {
     #[default]
     Claude,
     Grok,
+    Codex,
 }
 
 impl Tool {
+    pub const ALL: [Tool; 3] = [Tool::Claude, Tool::Grok, Tool::Codex];
+
     pub fn label(self) -> &'static str {
         match self {
             Tool::Claude => "Claude Code",
             Tool::Grok => "Grok Build",
+            Tool::Codex => "Codex",
         }
     }
 }
@@ -35,7 +40,7 @@ pub struct Account {
     pub tool: Tool,
     pub name: String,
     pub color: String,
-    /// Anthropic's account id (for Grok Build, xAI's user id). This is how logins are
+    /// Anthropic's account id (for Grok Build, xAI's user id; for Codex, the ChatGPT workspace id). This is how logins are
     /// matched, never by name or email.
     pub account_uuid: String,
     pub email: String,
@@ -63,12 +68,14 @@ pub struct StoreData {
     pub version: u32,
     #[serde(default)]
     pub accounts: Vec<Account>,
-    /// The account Rota last made live. Used to spot an old session switching back.
+    /// The account Rota last made live for each tool. Used to spot an old session
+    /// switching back.
     #[serde(default)]
-    pub active_id: Option<String>,
-    /// Same as `active_id`, for Grok Build.
-    #[serde(default)]
-    pub grok_active_id: Option<String>,
+    pub active: BTreeMap<Tool, String>,
+    #[serde(default, rename = "activeId", skip_serializing)]
+    legacy_active_id: Option<String>,
+    #[serde(default, rename = "grokActiveId", skip_serializing)]
+    legacy_grok_active_id: Option<String>,
     /// Recent switches, oldest first, so Rota can tell which account a running session
     /// started on.
     #[serde(default)]
@@ -115,24 +122,29 @@ impl StoreData {
     }
 
     pub fn active_id(&self, tool: Tool) -> Option<&str> {
-        match tool {
-            Tool::Claude => self.active_id.as_deref(),
-            Tool::Grok => self.grok_active_id.as_deref(),
-        }
+        self.active.get(&tool).map(String::as_str)
     }
 
     pub fn set_active(&mut self, tool: Tool, id: Option<String>) {
-        match tool {
-            Tool::Claude => self.active_id = id,
-            Tool::Grok => self.grok_active_id = id,
-        }
+        match id {
+            Some(id) => self.active.insert(tool, id),
+            None => self.active.remove(&tool),
+        };
     }
 
-    /// The switches that belong to `tool`'s accounts. Switches to an account that's gone
-    /// count as Claude's, because removing a Grok account drops its own.
+    /// The switches that belong to `tool`'s accounts. Claude's also include switches to
+    /// accounts that are gone: removing a Claude account keeps its switches so sessions
+    /// that started on it still count as stale. Other tools' switches go with the account.
     pub fn switches_for(&self, tool: Tool) -> Vec<Switch> {
-        let is_grok = |id: &str| self.accounts.iter().any(|a| a.id == id && a.tool == Tool::Grok);
-        self.switches.iter().filter(|w| (tool == Tool::Grok) == is_grok(&w.id)).cloned().collect()
+        let owner = |id: &str| self.accounts.iter().find(|a| a.id == id).map(|a| a.tool);
+        self.switches
+            .iter()
+            .filter(|w| match tool {
+                Tool::Claude => matches!(owner(&w.id), None | Some(Tool::Claude)),
+                Tool::Grok | Tool::Codex => owner(&w.id) == Some(tool),
+            })
+            .cloned()
+            .collect()
     }
 
     /// Find by id, exact name or email (case-insensitive). Handy for the CLI.
@@ -166,7 +178,17 @@ impl Store {
 
     pub fn load(&self) -> Result<StoreData> {
         match std::fs::read(&self.path) {
-            Ok(b) => serde_json::from_slice(&b).map_err(|source| Error::Json { path: self.path.clone(), source }),
+            Ok(b) => {
+                let mut data: StoreData =
+                    serde_json::from_slice(&b).map_err(|source| Error::Json { path: self.path.clone(), source })?;
+                if let Some(id) = data.legacy_active_id.take() {
+                    data.active.entry(Tool::Claude).or_insert(id);
+                }
+                if let Some(id) = data.legacy_grok_active_id.take() {
+                    data.active.entry(Tool::Grok).or_insert(id);
+                }
+                Ok(data)
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(StoreData { version: 1, ..Default::default() }),
             Err(e) => Err(io_err(&self.path)(e)),
         }

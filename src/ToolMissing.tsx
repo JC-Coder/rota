@@ -20,6 +20,7 @@ const INSTALL: Record<Tool, { label: string; command: string }[]> = {
   grok: isWindows
     ? [{ label: "In PowerShell", command: "irm https://x.ai/cli/install.ps1 | iex" }]
     : [{ label: "In Terminal", command: "curl -fsSL https://x.ai/cli/install.sh | bash" }],
+  codex: [{ label: "With npm", command: "npm install -g @openai/codex" }],
 };
 
 /** Shown when Rota can't find the program it signs in with. With several tools, each gets its own install steps. */

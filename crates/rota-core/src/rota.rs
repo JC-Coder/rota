@@ -1,15 +1,20 @@
 //! The account switcher itself: add, switch, watch and check usage.
 
+use std::sync::Arc;
+
 use serde::Serialize;
 use serde_json::Value;
 use tokio::sync::Mutex;
 
 use crate::api::Api;
+use crate::codex::api::CodexApi;
+use crate::codex::live::{self as codex_live, CodexPaths};
 use crate::error::{Error, Result};
 use crate::grok::api::GrokApi;
 use crate::grok::live::{self as grok_live, GrokPaths};
 use crate::live::{self, ClaudePaths};
 use crate::login;
+use crate::sessions::{self, Session};
 use crate::signin::SignIn;
 use crate::store::{Account, Store, StoreData, Tool};
 use crate::usage::Usage;
@@ -51,19 +56,44 @@ enum Owner {
     Dead,
 }
 
-pub struct Rota<A: Api, G: GrokApi> {
+pub struct Rota<A: Api, G: GrokApi, C: CodexApi> {
     pub(crate) paths: ClaudePaths,
     pub(crate) grok_paths: GrokPaths,
+    pub(crate) codex_paths: CodexPaths,
     pub(crate) store: Store,
     pub(crate) vault: Box<dyn Vault>,
     pub(crate) api: A,
     pub(crate) grok_api: G,
+    pub(crate) codex_api: C,
+    /// Finds the running Codex sessions. A field so tests don't depend on this computer's processes.
+    pub(crate) codex_sessions: Arc<dyn Fn() -> Vec<Session> + Send + Sync>,
     pub(crate) lock: Mutex<()>,
 }
 
-impl<A: Api, G: GrokApi> Rota<A, G> {
-    pub fn new(paths: ClaudePaths, grok_paths: GrokPaths, store: Store, vault: Box<dyn Vault>, api: A, grok_api: G) -> Self {
-        Self { paths, grok_paths, store, vault, api, grok_api, lock: Mutex::new(()) }
+impl<A: Api, G: GrokApi, C: CodexApi> Rota<A, G, C> {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        paths: ClaudePaths,
+        grok_paths: GrokPaths,
+        codex_paths: CodexPaths,
+        store: Store,
+        vault: Box<dyn Vault>,
+        api: A,
+        grok_api: G,
+        codex_api: C,
+    ) -> Self {
+        Self {
+            paths,
+            grok_paths,
+            codex_paths,
+            store,
+            vault,
+            api,
+            grok_api,
+            codex_api,
+            codex_sessions: Arc::new(sessions::running_codex),
+            lock: Mutex::new(()),
+        }
     }
 
     pub fn paths(&self) -> &ClaudePaths {
@@ -72,6 +102,10 @@ impl<A: Api, G: GrokApi> Rota<A, G> {
 
     pub fn grok_paths(&self) -> &GrokPaths {
         &self.grok_paths
+    }
+
+    pub fn codex_paths(&self) -> &CodexPaths {
+        &self.codex_paths
     }
 
     pub fn store(&self) -> &Store {
@@ -88,24 +122,35 @@ impl<A: Api, G: GrokApi> Rota<A, G> {
         &self.grok_api
     }
 
+    #[cfg(test)]
+    pub(crate) fn codex_api_for_tests(&self) -> &C {
+        &self.codex_api
+    }
+
     pub fn list(&self) -> Result<Vec<AccountView>> {
         let data = self.store.load()?;
         let has_login = live::read_login(&self.paths)?.is_some();
         let live_uuid = live::read_oauth_account(&self.paths)?.and_then(|a| uuid_of(&a));
-        // A broken Grok login file must not hide the Claude accounts.
+        // A broken Grok or Codex login file must not hide the other accounts.
         let grok_live = grok_live::live_user(&self.grok_paths).unwrap_or_else(|e| {
             eprintln!("rota: can't read the Grok Build login: {e}");
             None
         });
+        let codex_live = codex_live::read_login(&self.codex_paths)
+            .and_then(|l| l.map(|l| self.codex_owner(&data, &l)).transpose().map(Option::flatten))
+            .unwrap_or_else(|e| {
+                eprintln!("rota: can't read the Codex login: {e}");
+                None
+            });
         Ok(data
             .accounts
             .into_iter()
             .map(|account| {
-                let live_id = match account.tool {
-                    Tool::Claude => live_uuid.as_deref().filter(|_| has_login),
-                    Tool::Grok => grok_live.as_deref(),
+                let is_live = match account.tool {
+                    Tool::Claude => live_uuid.as_deref().filter(|_| has_login) == Some(account.account_uuid.as_str()),
+                    Tool::Grok => grok_live.as_deref() == Some(account.account_uuid.as_str()),
+                    Tool::Codex => codex_live.as_deref() == Some(account.id.as_str()),
                 };
-                let is_live = live_id == Some(account.account_uuid.as_str());
                 AccountView { account, is_live }
             })
             .collect())
@@ -156,7 +201,7 @@ impl<A: Api, G: GrokApi> Rota<A, G> {
         let account = self.import_from(&self.paths.clone(), name, color).await?;
         let _g = self.lock.lock().await;
         let mut data = self.store.load()?;
-        data.active_id = Some(account.id.clone());
+        data.set_active(Tool::Claude, Some(account.id.clone()));
         self.store.save(&data)?;
         Ok(account)
     }
@@ -211,8 +256,9 @@ impl<A: Api, G: GrokApi> Rota<A, G> {
         if data.active_id(tool) == Some(id) {
             data.set_active(tool, None);
         }
-        if tool == Tool::Grok {
-            data.switches.retain(|w| w.id != id);
+        match tool {
+            Tool::Claude => {}
+            Tool::Grok | Tool::Codex => data.switches.retain(|w| w.id != id),
         }
         self.store.save(&data)
     }
@@ -221,8 +267,10 @@ impl<A: Api, G: GrokApi> Rota<A, G> {
 
     /// Make `id` the live account for every app that uses the default Claude folder.
     pub async fn switch(&self, id: &str) -> Result<Account> {
-        if self.store.load()?.get(id)?.tool == Tool::Grok {
-            return self.grok_switch(id).await;
+        match self.store.load()?.get(id)?.tool {
+            Tool::Claude => {}
+            Tool::Grok => return self.grok_switch(id).await,
+            Tool::Codex => return self.codex_switch(id).await,
         }
         let _g = self.lock.lock().await;
         let mut data = self.store.load()?;
@@ -237,7 +285,7 @@ impl<A: Api, G: GrokApi> Rota<A, G> {
                         self.save_login(&mut data, &owner, &live_login)?;
                     }
                     if owner == id {
-                        data.active_id = Some(id.into());
+                        data.set_active(Tool::Claude, Some(id.into()));
                         self.store.save(&data)?;
                         // Make sure the identity half matches too.
                         live::write_oauth_account(&self.paths, &target.oauth_account)?;
@@ -251,7 +299,7 @@ impl<A: Api, G: GrokApi> Rota<A, G> {
 
         // 2. Swap, verify, roll back on any failure.
         self.write_live(&target_login, &target.oauth_account)?;
-        data.active_id = Some(id.into());
+        data.set_active(Tool::Claude, Some(id.into()));
         data.record_switch(id, login::now_ms());
         self.store.save(&data)?;
         Ok(target)
@@ -272,12 +320,12 @@ impl<A: Api, G: GrokApi> Rota<A, G> {
         if changed {
             self.save_login(&mut data, &owner, &live_login)?;
         }
-        match data.active_id.clone() {
+        match data.active_id(Tool::Claude).map(String::from) {
             Some(active) if active != owner && changed => {
                 // Something renewed another account's login into the live file.
                 let target = data.get(&active)?.clone();
                 let Some(login) = self.saved_login(&active)? else {
-                    data.active_id = Some(owner.clone());
+                    data.set_active(Tool::Claude, Some(owner.clone()));
                     self.store.save(&data)?;
                     return Ok(SyncOutcome::Saved { account_id: owner });
                 };
@@ -296,10 +344,10 @@ impl<A: Api, G: GrokApi> Rota<A, G> {
             _ => {
                 // Unchanged login of another known account (switched outside Rota), or no
                 // active account recorded yet: follow what's live.
-                if data.active_id.is_some() {
+                if data.active_id(Tool::Claude).is_some() {
                     data.record_switch(&owner, login::now_ms());
                 }
-                data.active_id = Some(owner.clone());
+                data.set_active(Tool::Claude, Some(owner.clone()));
                 self.store.save(&data)?;
                 Ok(if changed { SyncOutcome::Saved { account_id: owner } } else { SyncOutcome::Unchanged })
             }
@@ -311,8 +359,10 @@ impl<A: Api, G: GrokApi> Rota<A, G> {
     /// Current usage for one account. Uses the live short key for the live account and
     /// never renews it (Claude Code owns that one). Idle accounts are renewed if needed.
     pub async fn usage(&self, id: &str) -> Result<Usage> {
-        if self.store.load()?.get(id)?.tool == Tool::Grok {
-            return self.grok_usage(id).await;
+        match self.store.load()?.get(id)?.tool {
+            Tool::Claude => {}
+            Tool::Grok => return self.grok_usage(id).await,
+            Tool::Codex => return self.codex_usage(id).await,
         }
         let token = {
             let _g = self.lock.lock().await;
@@ -368,8 +418,9 @@ impl<A: Api, G: GrokApi> Rota<A, G> {
     }
 
     fn live_owner_is(&self, acct: &Account) -> Result<bool> {
-        if acct.tool != Tool::Claude {
-            return Ok(false);
+        match acct.tool {
+            Tool::Claude => {}
+            Tool::Grok | Tool::Codex => return Ok(false),
         }
         let live_uuid = live::read_oauth_account(&self.paths)?.and_then(|a| uuid_of(&a));
         Ok(live_uuid.as_deref() == Some(acct.account_uuid.as_str()) && live::read_login(&self.paths)?.is_some())

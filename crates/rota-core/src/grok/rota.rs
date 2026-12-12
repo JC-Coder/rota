@@ -7,6 +7,7 @@ use super::live::{self, Session};
 use super::signin::GrokSignIn;
 use super::usage::from_billing;
 use crate::api::Api;
+use crate::codex::api::CodexApi;
 use crate::error::{Error, Result};
 use crate::login::now_ms;
 use crate::store::{Account, StoreData, Tool};
@@ -16,7 +17,7 @@ use crate::{Rota, SyncOutcome};
 /// Renew a login this long before it runs out.
 const EXPIRY_MARGIN_MS: i64 = 60_000;
 
-impl<A: Api, G: GrokApi> Rota<A, G> {
+impl<A: Api, G: GrokApi, C: CodexApi> Rota<A, G, C> {
     /// Save a fresh sign-in as a new account. Never touches the live login.
     pub async fn add_grok_from_sign_in(&self, name: &str, color: &str, s: GrokSignIn) -> Result<Account> {
         let _g = self.lock.lock().await;
@@ -42,7 +43,7 @@ impl<A: Api, G: GrokApi> Rota<A, G> {
         let account = self.add_grok_from_sign_in(name, color, GrokSignIn { session }).await?;
         let _g = self.lock.lock().await;
         let mut data = self.store.load()?;
-        data.grok_active_id = Some(account.id.clone());
+        data.set_active(Tool::Grok, Some(account.id.clone()));
         self.store.save(&data)?;
         Ok(account)
     }
@@ -105,7 +106,7 @@ impl<A: Api, G: GrokApi> Rota<A, G> {
             data.record_switch(id, now_ms());
         }
         drop(lock);
-        data.grok_active_id = Some(id.into());
+        data.set_active(Tool::Grok, Some(id.into()));
         self.store.save(&data)?;
         Ok(target)
     }
@@ -123,7 +124,7 @@ impl<A: Api, G: GrokApi> Rota<A, G> {
             return Ok(SyncOutcome::UnknownLogin { email, tool: Tool::Grok });
         };
         let changed = live::renewed(self.saved_session(&owner)?.as_ref(), &current);
-        let active = data.grok_active_id.clone().filter(|a| data.get(a).is_ok());
+        let active = data.active_id(Tool::Grok).map(String::from).filter(|a| data.get(a).is_ok());
         let put_back = match &active {
             Some(a) if *a != owner && changed => self.saved_session(a)?,
             _ => None,
@@ -145,7 +146,7 @@ impl<A: Api, G: GrokApi> Rota<A, G> {
         }
         match active {
             Some(active) if active != owner && changed => {
-                data.grok_active_id = Some(owner.clone());
+                data.set_active(Tool::Grok, Some(owner.clone()));
                 self.store.save(&data)?;
                 Ok(SyncOutcome::Saved { account_id: owner })
             }
@@ -158,10 +159,10 @@ impl<A: Api, G: GrokApi> Rota<A, G> {
                 }
             }
             _ => {
-                if data.grok_active_id.is_some() {
+                if data.active_id(Tool::Grok).is_some() {
                     data.record_switch(&owner, now_ms());
                 }
-                data.grok_active_id = Some(owner.clone());
+                data.set_active(Tool::Grok, Some(owner.clone()));
                 self.store.save(&data)?;
                 Ok(if changed { SyncOutcome::Saved { account_id: owner } } else { SyncOutcome::Unchanged })
             }

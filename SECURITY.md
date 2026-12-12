@@ -1,6 +1,6 @@
 # Security
 
-Rota stores and swaps Claude Code and Grok Build logins, so security reports get priority.
+Rota stores and swaps Claude Code, Grok Build and Codex logins, so security reports get priority.
 
 ## Reporting a problem
 
@@ -12,7 +12,7 @@ You'll get a reply within a few days. Once a fix is out, you'll be credited in t
 
 - Saved logins leaking out of macOS Keychain, Windows Credential Manager or the Linux Secret Service, or being written anywhere else in plain text
 - Logins reaching the web UI, logs or notifications
-- A switch that leaves Claude Code or Grok Build with the wrong login, or loses a renewed login
+- A switch that leaves Claude Code, Grok Build or Codex with the wrong login, or loses a renewed login
 - Anything that lets another app or website talk to Rota's commands
 
 ## How Rota handles logins
@@ -21,4 +21,5 @@ You'll get a reply within a few days. Once a fix is out, you'll be credited in t
 - Only the Rust core reads or writes them. The web UI gets account names, emails and usage, never tokens.
 - On a Mac, logins go to the `security` tool on stdin, so they never appear in the process list.
 - Inside Grok Build's `auth.json`, Rota changes only the login and never your xAI API key.
-- Rota talks only to Anthropic's and xAI's own endpoints, to renew logins and read usage, and to GitHub to check for signed updates. It has no server and sends no analytics.
+- Inside Codex's `auth.json`, Rota changes only the login (`tokens`, `last_refresh` and `agent_identity`) and never your `OPENAI_API_KEY`.
+- Rota talks only to Anthropic's, xAI's and OpenAI's own endpoints, to renew logins and read usage, and to GitHub to check for signed updates. It has no server and sends no analytics.

@@ -47,6 +47,12 @@ pub fn running_grok() -> Vec<Session> {
     collect(is_grok, "GROK_HOME")
 }
 
+/// Every Codex session running now, including the editor extension's and the desktop
+/// app's. `CODEX_HOME` plays the part of the config folder.
+pub fn running_codex() -> Vec<Session> {
+    collect(is_codex, "CODEX_HOME")
+}
+
 fn collect(is_tool: fn(&Process) -> bool, dir_var: &str) -> Vec<Session> {
     let Ok(mut sys) = System::new() else { return vec![] };
     sys.refresh_processes_specifics(
@@ -149,6 +155,65 @@ fn is_grok(p: &Process) -> bool {
     named && p.cmd().get(1).is_none_or(|a| a.to_string_lossy() != "login")
 }
 
+fn is_codex(p: &Process) -> bool {
+    let exe = p.exe().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from(p.name()));
+    let args: Vec<String> = p.cmd().iter().map(|a| a.to_string_lossy().to_string()).collect();
+    codex_session(&exe, &args)
+}
+
+/// Whether this program is a running Codex: the CLI, the copy bundled in the VS Code
+/// extension, the desktop app's `codex app-server`, or the npm launcher under Node. Not
+/// `codex login` (such as the ones Rota runs itself) and not the app-server daemon's
+/// `pid-update-loop` helper.
+fn codex_session(exe: &Path, args: &[String]) -> bool {
+    let stem = exe.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let via_node = stem.starts_with("node")
+        && args.iter().skip(1).any(|a| {
+            let a = a.replace('\\', "/");
+            a.contains("@openai/codex/") && (a.ends_with("codex.js") || a.ends_with("codex.mjs"))
+        });
+    if stem != "codex" && !via_node {
+        return false;
+    }
+    if is_codex_desktop_window(exe) {
+        return false;
+    }
+    if args.iter().any(|a| a == "pid-update-loop") {
+        return false;
+    }
+    let rest = &args[if via_node { 2.min(args.len()) } else { 1.min(args.len()) }..];
+    !matches!(codex_subcommand(rest), Some("login" | "logout"))
+}
+
+/// The Codex desktop app's own window process, which shares the CLI's name but isn't a
+/// session (its `codex app-server` child is).
+fn is_codex_desktop_window(exe: &Path) -> bool {
+    let path = exe.to_string_lossy().replace('\\', "/");
+    if path.contains(".app/Contents/MacOS/Codex") {
+        return true;
+    }
+    let cli_home = ["/npm/", "/node_modules/", ".vscode/extensions/", "/.codex/packages/", "openai.chatgpt"];
+    path.rsplit('/').next() == Some("Codex.exe") && !cli_home.iter().any(|m| path.contains(m))
+}
+
+/// The first word of a Codex command line that isn't an option or an option's value.
+fn codex_subcommand(args: &[String]) -> Option<&str> {
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if matches!(a.as_str(), "-c" | "--config" | "-m" | "--model" | "-p" | "--profile" | "-C" | "--cd") {
+            it.next();
+        } else if !a.starts_with('-') {
+            return Some(a);
+        }
+    }
+    None
+}
+
+/// Codex's desktop app runs its app-server from `~/.codex/packages/app-server-daemon`.
+fn is_codex_daemon(exe: &Path) -> bool {
+    exe.to_string_lossy().replace('\\', "/").contains(".codex/packages/app-server-daemon")
+}
+
 fn ancestors(procs: &HashMap<Pid, Process>, pid: Pid) -> impl Iterator<Item = Pid> + '_ {
     let mut cur = procs.get(&pid).and_then(Process::parent);
     let mut hops = 0;
@@ -161,6 +226,9 @@ fn ancestors(procs: &HashMap<Pid, Process>, pid: Pid) -> impl Iterator<Item = Pi
 }
 
 fn app_of(procs: &HashMap<Pid, Process>, pid: Pid) -> String {
+    if procs.get(&pid).and_then(Process::exe).is_some_and(is_codex_daemon) {
+        return "Codex app".into();
+    }
     for a in ancestors(procs, pid) {
         let Some(p) = procs.get(&a) else { continue };
         let exe = p.exe().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from(p.name()));
@@ -177,7 +245,7 @@ fn app_of(procs: &HashMap<Pid, Process>, pid: Pid) -> String {
 
 /// Shells and launchers between an app and the session it started.
 const PASS_THROUGH: &[&str] = &[
-    "claude", "grok", "node", "npm", "npx", "bun", "deno", "sh", "bash", "zsh", "fish", "cmd", "powershell", "pwsh",
+    "claude", "grok", "codex", "node", "npm", "npx", "bun", "deno", "sh", "bash", "zsh", "fish", "cmd", "powershell", "pwsh",
     "conhost", "openconsole", "wsl", "wslhost", "login", "sudo", "tmux", "screen",
 ];
 
@@ -287,6 +355,59 @@ mod tests {
         assert_eq!(on_account(&all, &switches, "a", Path::new("/home/me/.grok")), 1);
         assert_eq!(on_account(&all, &switches, "b", Path::new("/home/me/.grok")), 1);
         assert_eq!(on_account(&all, &switches, "c", Path::new("/home/me/.grok")), 0);
+    }
+
+    fn args(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn recognises_codex_sessions() {
+        let cli = Path::new("/opt/homebrew/bin/codex");
+        let vscode = Path::new("/Users/me/.vscode/extensions/openai.chatgpt-26.5.0-darwin-arm64/bin/macos-aarch64/codex");
+        assert!(codex_session(cli, &args(&["codex"])));
+        assert!(codex_session(cli, &args(&["codex", "resume", "--last"])));
+        assert!(codex_session(vscode, &args(&["codex", "app-server", "--analytics-default-enabled"])));
+        assert!(codex_session(Path::new("codex.exe"), &args(&["codex.exe"])));
+        let node = Path::new("/usr/local/bin/node");
+        assert!(codex_session(node, &args(&["node", "/usr/lib/node_modules/@openai/codex/bin/codex.js"])));
+        assert!(!codex_session(node, &args(&["node", "server.js"])));
+        assert!(!codex_session(Path::new("/usr/bin/codex-helper"), &args(&["codex-helper"])));
+    }
+
+    #[test]
+    fn the_codex_desktop_apps_window_is_not_a_session() {
+        let app = Path::new("/Applications/Codex.app/Contents/MacOS/Codex");
+        assert!(!codex_session(app, &args(&["Codex"])));
+        assert!(!codex_session(Path::new("/c/Users/me/AppData/Local/Programs/Codex/Codex.exe"), &args(&["Codex.exe"])));
+        assert!(codex_session(Path::new("/Applications/Codex.app/Contents/Resources/codex"), &args(&["codex", "app-server"])));
+        assert!(codex_session(Path::new("/c/Users/me/AppData/Roaming/npm/node_modules/@openai/codex/bin/Codex.exe"), &args(&["Codex.exe"])));
+    }
+
+    #[test]
+    fn codex_logins_and_the_daemon_helper_are_not_sessions() {
+        let cli = Path::new("/opt/homebrew/bin/codex");
+        assert!(!codex_session(cli, &args(&["codex", "login"])));
+        assert!(!codex_session(cli, &args(&["codex", "-c", "cli_auth_credentials_store=\"file\"", "login"])));
+        assert!(!codex_session(cli, &args(&["codex", "logout"])));
+        assert!(!codex_session(cli, &args(&["codex", "pid-update-loop"])));
+        assert!(codex_session(cli, &args(&["codex", "-c", "model=\"login\""])));
+        assert!(codex_session(cli, &args(&["codex", "exec", "login page"])));
+    }
+
+    #[test]
+    fn the_desktop_apps_daemon_is_labelled() {
+        assert!(is_codex_daemon(Path::new("/Users/me/.codex/packages/app-server-daemon/0.176.0/codex")));
+        assert!(is_codex_daemon(Path::new("C:\\Users\\me\\.codex\\packages\\app-server-daemon\\codex.exe")));
+        assert!(!is_codex_daemon(Path::new("/opt/homebrew/bin/codex")));
+    }
+
+    #[test]
+    fn codex_sessions_use_their_own_home_folder() {
+        let mut own = s(150, "Terminal");
+        own.config_dir = Some("/home/me/.codex-work".into());
+        let switches = [sw(100, "a"), sw(200, "b")];
+        assert_eq!(stale(&[own], &switches, "b", Path::new("/home/me/.codex")).count, 0);
     }
 
     #[test]

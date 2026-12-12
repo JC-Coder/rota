@@ -13,7 +13,7 @@ For each account, the app also shows:
 - which email, plan and organization it belongs to
 - how long the login has left before it needs signing in again
 
-Out of scope: the Claude chat app, claude.ai, and tools without a shared login folder. Grok Build was added on 2026-12-05 (see the last section); Codex is next.
+Out of scope: the Claude chat app, claude.ai, and tools without a shared login folder. Grok Build was added on 2026-12-05 and Codex on 2026-12-11 (see the last sections).
 
 ## 2. The core idea: one shared folder, swap only the login
 
@@ -33,6 +33,8 @@ On Windows, the swap touches just two things:
 | `~/.claude.json` | the `oauthAccount` block (email, org, plan) plus a few cached per-account values such as `cachedUsageUtilization` | projects, settings, history, onboarding and everything else |
 
 On Mac, Claude Code keeps the login in Keychain instead of `.credentials.json`. The app swaps the Keychain entry instead. Everything else works the same.
+
+One exception to "settings": only when the person presses Fix on the setup check, Rota writes `env.CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG` to `~/.claude/settings.json`, keeping a backup ([0018](adr/0018-offer-to-turn-off-claude-account-dialog.md)).
 
 ## 3. What we learned by testing (2026-11-27)
 
@@ -260,7 +262,7 @@ Each step ends with a check that has to pass before moving on.
 
 ## 11. Later, not now
 
-- other tools (Codex, Antigravity) through the same "provider" design
+- other tools (Antigravity) through the same "provider" design
 - running two accounts side by side, for example a per-window account in VS Code (this needs the old folder-per-account mode as an option)
 - usage history charts
 - a CLI companion: `rota-cli switch work`
@@ -336,6 +338,23 @@ Grok Build is open source (github.com/xai-org/grok-build), so its login handling
 - **Signing in.** `grok login` with `GROK_HOME` pointed at a temporary folder, the same isolation trick as `CLAUDE_CONFIG_DIR` for Claude. The new login lands only there; Rota reads it and deletes the folder.
 - **Running sessions.** A running `grok` keeps its login in memory and only adopts a newer one from disk, so sessions started before a switch stay on the old account until restarted, as with Claude. Rota counts them the same way, leaving out any with their own `GROK_HOME`.
 - **One account in use per tool.** Claude and Grok accounts live side by side. Each tool has its own account in use (`active_id` and `grok_active_id`), and a switch for one never touches the other's files.
+
+### Codex (2026-12-11)
+
+Codex is open source (github.com/openai/codex), so its login handling was read from the code (version 0.172.0, `codex-rs/login/src/auth/`) and checked against a real install. It looks like Grok Build with a second lock and an on-demand renewal.
+
+- **Where the login lives.** `~/.codex/auth.json` (or `$CODEX_HOME/auth.json`, mode 0600) has `auth_mode`, `OPENAI_API_KEY` (often null), `tokens` and `last_refresh`. `tokens` holds the id, access and refresh tokens, the workspace `account_id`, and where the login came from. A top-level `agent_identity` record can sit next to them. The CLI, the VS Code extension and the desktop app's app-server all read this one file.
+- **What Rota swaps.** `tokens`, `last_refresh` and `agent_identity`, with `auth_mode` set to `"chatgpt"`. `OPENAI_API_KEY`, `config.toml`, sessions, history and MCP logins are never touched, and top-level fields Rota doesn't know stay as they were. A saved login without an `agent_identity` removes the one in the file, since that record belongs to one account.
+- **File storage only.** Codex can also keep its login in the OS keychain (`cli_auth_credentials_store` set to `keyring`, `auto` or `ephemeral`), and on a Mac `auto` means the keychain. Rota only handles the default `file` mode. When the setting says otherwise, or Codex is signed in with an API key, Rota says why and changes nothing.
+- **Codex's locks.** Codex takes two. `auth.lock` is held for a whole read, change and write, and `auth.json.lock` sits next to the real `auth.json` and is held around each save. Neither file is ever deleted. Rota takes them in Codex's order, `auth.lock` first, polls each for up to 10 seconds, and otherwise gives up without changing anything. A symlinked `auth.json` is followed to its target, as Codex does.
+- **Renewing on demand.** Codex doesn't renew in the background. It renews when it needs a token and the access token (good for 10 days) is within 5 minutes of expiry. Neither lock is held during the network call. Afterwards Codex compares what's in the file with what it started from and drops its write if the file changed. So Codex never overwrites a switch, but a switch in the middle of a renewal throws away the outgoing account's new refresh token after the old one is spent. Rota refuses a switch for the stretch from 5 minutes before the access token's expiry to 10 minutes after it, and only when a Codex session is running. The watcher saves the renewal, and the next switch goes through.
+- **Who the login belongs to.** Codex can move to another ChatGPT workspace without a new sign-in. It swaps the access token for one scoped to the new workspace and rewrites `account_id`, but keeps the same refresh token. Matching by `account_id` alone would then make the old account look idle, and Rota would renew it with a refresh token Codex still holds. So Rota matches by refresh token first and by `account_id` second, and follows the account to its new workspace. It never renews a saved login whose refresh token equals the live one, and never saves a login into an account when the refresh token belongs to a different account.
+- **Renewing idle accounts.** A form POST to `https://auth.openai.com/oauth/token` with the refresh token, only when that account's access token is about to expire and no Codex session is still on it. A rejected renewal (`invalid_grant` or `refresh_token_reused`) marks the account as needing a new sign-in. See [ADR 0016](adr/0016-openai-endpoints.md).
+- **Usage.** `GET https://chatgpt.com/backend-api/wham/usage` with the access token and the workspace ID. Plus and Pro plans return a 5-hour and a weekly window, and a Go plan returns one 30-day window. Rota names each window by its length. The endpoint isn't documented. It's the call Codex makes itself.
+- **Signing in.** `codex login` with `CODEX_HOME` pointed at a temporary folder and file storage forced on. The browser sign-in listens on a fixed local port, so two sign-ins at once fail, and Rota shows Codex's own message.
+- **Running sessions.** A running Codex re-reads `auth.json` before it renews. If the workspace there isn't the one it started with, it refuses to renew, so an old session never spends another account's refresh token. It keeps working on its in-memory access token for up to 10 days and then stops until it's restarted. That's why sessions don't follow a switch until they restart. Rota counts them like the other tools, leaving out any with their own `CODEX_HOME`, and lists the VS Code extension's copy of `codex` and the desktop app's `app-server` among them.
+- **Account in use.** The three tools share one map from tool to account in use, in place of a field each. Older `accounts.json` files are read into it. A Rota that comes before Codex support can't read an `accounts.json` once it holds a Codex account.
+- **Decisions.** [ADR 0015](adr/0015-codex.md), [0016](adr/0016-openai-endpoints.md) and [0017](adr/0017-codex-login-identity-and-renewal-window.md).
 
 ### Releases and auto-update (2026-12-05)
 

@@ -3,6 +3,7 @@
 
 pub mod alerts;
 pub mod api;
+pub mod codex;
 pub mod error;
 pub mod folders;
 pub mod grok;

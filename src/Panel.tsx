@@ -8,6 +8,15 @@ import { betterAccount, hideAccount, loginHealth, mainLimits, noMeterText, peak,
 
 const DAY = 86_400_000;
 
+const SPENT: Record<string, string> = {
+  session: "session",
+  codex_5h: "session",
+  grok_weekly: "week",
+  codex_weekly: "week",
+  grok_monthly: "month",
+  codex_monthly: "month",
+};
+
 interface Section {
   tool: Tool;
   live: Account | null;
@@ -25,7 +34,7 @@ export default function Panel() {
   const [api, setApi] = useState<RotaApi | null>(null);
   const [accounts, setAccounts] = useState<Account[] | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
-  const [stale, setStale] = useState<Record<Tool, Stale | null>>({ claude: null, grok: null });
+  const [stale, setStale] = useState<Record<Tool, Stale | null>>(Object.fromEntries(TOOLS.map((t) => [t, null])) as Record<Tool, Stale | null>);
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -33,14 +42,14 @@ export default function Panel() {
   const root = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async (a: RotaApi) => {
-    const [list, prefs, claude, grok] = await Promise.all([
+    const [list, prefs, ...found] = await Promise.all([
       a.list().catch(() => null),
       a.getSettings().catch(() => null),
       ...TOOLS.map((t) => a.staleSessions(t).catch(() => null)),
     ]);
     if (list) setAccounts(list);
     if (prefs) setSettings(prefs);
-    setStale({ claude, grok });
+    setStale(Object.fromEntries(TOOLS.map((t, i) => [t, found[i]])) as Record<Tool, Stale | null>);
     return list;
   }, []);
 
@@ -165,7 +174,7 @@ export default function Panel() {
       ) : accounts.length === 0 ? (
         <div className="grid gap-3 p-4 text-[13px]">
           <p className="font-semibold">No accounts yet</p>
-          <p className="text-muted">Add your Claude accounts in Rota to switch between them from here.</p>
+          <p className="text-muted">Add your accounts in Rota to switch between them from here.</p>
           <Button variant="solid" className="justify-self-start" onClick={() => api?.openMain()}>Open Rota</Button>
         </div>
       ) : (
@@ -242,7 +251,7 @@ function LiveBlock({ account, onOpen }: { account: Account; onOpen(): void }) {
         </div>
       ) : (
         <p className="text-xs text-muted">
-          {account.tool === "grok" ? noMeterText(account) : "Usage shows up once Claude Code has renewed this login."}
+          {noMeterText(account)}
         </p>
       )}
     </section>
@@ -308,9 +317,9 @@ function pickInsight(
     }
   }
   for (const { live } of sections) {
-    const full = live && mainLimits(live).find((l) => l.percent >= 100 && (live.tool === "grok" || l.kind === "session"));
+    const full = live && mainLimits(live).find((l) => l.percent >= 100 && (live.tool !== "claude" || l.kind === "session"));
     if (live && full) {
-      const spent = full.kind === "grok_weekly" ? "week" : full.kind === "grok_monthly" ? "month" : full.kind === "session" ? "session" : "allowance";
+      const spent = SPENT[full.kind] ?? "allowance";
       return { text: `${live.name} has used its whole ${spent}. It ${resetText(full.resetsAt)}.`, tone: "warn" };
     }
   }

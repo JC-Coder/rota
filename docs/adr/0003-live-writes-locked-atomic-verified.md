@@ -2,6 +2,8 @@
 
 Status: Accepted · 2026-11-27 (Grok Build lock added 2026-12-05)
 
+Amended by [0015](0015-codex.md): Codex's two locks.
+
 ## Context
 
 The live login files are shared with tools that write them often and on their own schedule. A half-written file, or two writers overlapping, can leave a tool logged out or on the wrong account. Grok Build's code says its `auth.json.lock` must never be deleted and a held lock never broken, or two processes can spend the same refresh key.

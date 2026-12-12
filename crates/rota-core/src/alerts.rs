@@ -115,6 +115,10 @@ fn limit_name(l: &UsageLimit) -> &'static str {
         "grok_weekly" => "its weekly limit",
         "grok_monthly" => "its monthly limit",
         "grok_usage" => "its usage limit",
+        "codex_5h" => "its 5-hour limit",
+        "codex_weekly" => "its weekly limit",
+        "codex_monthly" => "its monthly limit",
+        "codex_usage" => "its usage limit",
         _ => "a usage limit",
     }
 }

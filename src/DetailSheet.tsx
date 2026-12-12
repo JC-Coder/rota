@@ -2,6 +2,7 @@ import { useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { AnimatePresence, motion } from "motion/react";
 import { Check, Copy, RefreshCw, X } from "lucide-react";
+import { TOOL_TEXT } from "./tools";
 import { TOOL_LABEL, type Account, type UsageLimit } from "./types";
 import { Actions, Avatar, Button, HealthLine, Meter, type ActionHandlers } from "./components";
 import { dateText, groupLabel, loginHealth, noMeterText, updatedText } from "./format";
@@ -51,10 +52,10 @@ function Body({ account: a, h, onSwitch, onRefresh, busy }: {
 }) {
   const [refreshing, setRefreshing] = useState(false);
   const health = loginHealth(a);
-  const grok = a.tool === "grok";
   const usage = a.lastUsage;
   const groups = groupBy(usage?.limits ?? []);
   // "Session / This session" says the same thing twice; headings only help when a group has several limits.
+  const extraUsage = usage ? TOOL_TEXT[a.tool].extraUsage(usage.extraUsageEnabled) : null;
   const showGroups = groups.some(([, limits]) => limits.length > 1);
 
   return (
@@ -105,18 +106,10 @@ function Body({ account: a, h, onSwitch, onRefresh, busy }: {
             ))
           ) : (
             <p className="text-[13px] text-muted">
-              {grok && usage ? noMeterText(a) : "No usage yet. Rota checks it in the background, or press Check now."}
+              {usage ? noMeterText(a) : "No usage yet. Rota checks it in the background, or press Check now."}
             </p>
           )}
-          {usage && (
-            <p className="text-xs text-muted">
-              {grok
-                ? `Pay as you go: ${usage.extraUsageEnabled ? "on" : "off"}`
-                : usage.extraUsageEnabled
-                  ? "Extra usage is on: Claude keeps working past these limits and bills the overage."
-                  : "Extra usage is off: Claude stops at these limits until they reset."}
-            </p>
-          )}
+          {extraUsage && <p className="text-xs text-muted">{extraUsage}</p>}
         </section>
 
         <section className="grid gap-2">
@@ -124,7 +117,7 @@ function Body({ account: a, h, onSwitch, onRefresh, busy }: {
           <dl className="grid gap-2 text-[13px]">
             <Field label="Tool" value={TOOL_LABEL[a.tool]} />
             <Field label="Email" value={a.email} />
-            {a.orgName && <Field label={grok ? "Team" : "Organization"} value={a.orgName} />}
+            {a.orgName && <Field label={TOOL_TEXT[a.tool].orgLabel} value={a.orgName} />}
             {a.plan && <Field label="Plan" value={a.plan} />}
             <Field label="Account ID" value={a.accountUuid} copy />
           </dl>

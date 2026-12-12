@@ -2,7 +2,8 @@ import { useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { AnimatePresence, motion } from "motion/react";
 import { Check, Trash2, X } from "lucide-react";
-import type { Importable, OldFolder, Settings, SetupIssue, Theme, UpdateInfo } from "./types";
+import type { Importable, OldFolder, Settings, SetupIssue, Theme, Tool, ToolStatus, UpdateInfo } from "./types";
+import { TOOLS, TOOL_LABEL } from "./types";
 import { Button, Toggle } from "./components";
 import { isMac, shortcutLabel, toAccelerator } from "./shortcut";
 import { HIDDEN } from "./format";
@@ -32,8 +33,7 @@ export function SettingsSheet(p: {
   /** Rejects with a message when the check fails. */
   onCheckUpdate(): Promise<UpdateInfo | null>;
   onInstallUpdate(): void;
-  claudePath: string | null | undefined;
-  grokPath?: string | null;
+  status: Record<Tool, ToolStatus | undefined>;
   issues: SetupIssue[];
   importable: Importable[];
   folders: OldFolder[];
@@ -236,7 +236,9 @@ export function SettingsSheet(p: {
                         <li key={i.id} className="grid gap-2 rounded-xl border border-line p-4">
                           <p className="text-sm font-semibold">{i.title}</p>
                           <p className="text-[13px] text-muted">{i.detail}</p>
-                          {i.fixable && (
+                          {(i.fixable || i.ignorable) && (
+                            <div className="flex flex-wrap gap-2">
+                              {i.fixable && (
                             <Button
                               variant="solid"
                               className="justify-self-start"
@@ -252,6 +254,13 @@ export function SettingsSheet(p: {
                             >
                               Fix {i.app}
                             </Button>
+                              )}
+                              {i.ignorable && (
+                                <Button variant="outline" className="justify-self-start" onClick={() => save({ ignoreAccountDialogCheck: true })}>
+                                  Ignore
+                                </Button>
+                              )}
+                            </div>
                           )}
                         </li>
                       ))}
@@ -266,7 +275,7 @@ export function SettingsSheet(p: {
                 </Section>
 
                 {p.importable.length > 0 && (
-                  <Section title={p.importable.some((i) => i.tool === "grok") ? "Logins found on this computer" : "Claude logins found on this computer"}>
+                  <Section title={p.importable.some((i) => i.tool !== "claude") ? "Logins found on this computer" : "Claude logins found on this computer"}>
                     <p className="text-[13px] text-muted">
                       Your current login is added as is. Others sign in fresh, so their folder keeps working on its own.
                     </p>
@@ -275,7 +284,7 @@ export function SettingsSheet(p: {
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-sm font-semibold">{s?.hideDetails ? HIDDEN : i.email}</span>
                           <span className="block truncate text-xs text-muted">
-                            {i.tool === "grok" ? "Grok Build · " : ""}
+                            {i.tool !== "claude" ? `${TOOL_LABEL[i.tool]} · ` : ""}
                             {i.current ? "In use now · no sign-in needed" : i.path}
                           </span>
                         </span>
@@ -296,16 +305,18 @@ export function SettingsSheet(p: {
                   </Section>
                 )}
 
-                <p className="mt-6 truncate text-xs text-muted" title={p.claudePath ?? undefined}>
-                  {p.claudePath === undefined
+                <p className="mt-6 truncate text-xs text-muted" title={p.status.claude?.path ?? undefined}>
+                  {p.status.claude === undefined
                     ? "Looking for Claude Code…"
-                    : p.claudePath
-                      ? `Claude Code: ${p.claudePath}`
+                    : p.status.claude.path
+                      ? `Claude Code: ${p.status.claude.path}`
                       : "Claude Code isn't installed, or Rota can't find it."}
                 </p>
-                {p.grokPath && (
-                  <p className="mt-1 truncate text-xs text-muted" title={p.grokPath}>Grok Build: {p.grokPath}</p>
-                )}
+                {TOOLS.filter((t) => t !== "claude" && p.status[t]?.path).map((t) => (
+                  <p key={t} className="mt-1 truncate text-xs text-muted" title={p.status[t]?.path ?? undefined}>
+                    {TOOL_LABEL[t]}: {p.status[t]?.path}
+                  </p>
+                ))}
               </motion.div>
             </Dialog.Content>
           </Dialog.Portal>

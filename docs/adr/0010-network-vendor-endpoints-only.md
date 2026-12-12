@@ -2,6 +2,8 @@
 
 Status: Accepted · 2026-11-27
 
+Amended by [0016](0016-openai-endpoints.md): OpenAI's renewal and usage endpoints.
+
 ## Context
 
 Rota handles login keys, so every outside connection is a risk. Testing found two practical problems. Rust's built-in certificate list failed where antivirus or a corporate proxy re-signs HTTPS. Anthropic's login server also blocks some generic program names.

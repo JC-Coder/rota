@@ -26,6 +26,8 @@ pub struct Settings {
     pub shortcut: String,
     /// Mask account names and emails in the window, the tray menu and notifications.
     pub hide_details: bool,
+    /// Stop reporting that Claude Code stops open conversations after a switch.
+    pub ignore_account_dialog_check: bool,
 }
 
 impl Default for Settings {
@@ -39,6 +41,7 @@ impl Default for Settings {
             notify_login: true,
             shortcut: String::new(),
             hide_details: false,
+            ignore_account_dialog_check: false,
         }
     }
 }

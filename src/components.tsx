@@ -218,7 +218,7 @@ export function OnShift({ account, onOpen, onRefresh, refreshing, switchedAt, co
                   </div>
                 ) : (
                   <p className="text-[13px] text-muted">
-                    {account.tool === "grok" ? noMeterText(account) : "Usage shows up here once Claude Code has renewed this login."}
+                    {noMeterText(account)}
                   </p>
                 )}
 

@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Hit a limit. Switch accounts. Keep coding.</strong><br>
-  A menu bar app that swaps your Claude Code or Grok Build login in one click, while your history, skills and settings stay exactly where they are.
+  A menu bar app that swaps your Claude Code, Grok Build or Codex login in one click, while your history, skills and settings stay exactly where they are.
 </p>
 
 <p align="center">
@@ -17,30 +17,31 @@
 </p>
 
 <p align="center">
-  <img src="docs/app.png" width="380" alt="Rota's main window with a Claude Code section and a Grok Build section, each showing the account in use with its usage meters and other accounts ready to switch to">
+  <img src="docs/app.png" width="380" alt="Rota's main window with a section for each tool, each showing the account in use with its usage meters and other accounts ready to switch to">
   &nbsp;&nbsp;
-  <img src="docs/panel.png" width="300" alt="Rota's menu bar panel with Claude Code and Grok Build accounts, usage meters and one-click switch buttons">
+  <img src="docs/panel.png" width="300" alt="Rota's menu bar panel with accounts for each tool, usage meters and one-click switch buttons">
 </p>
 
 ## Why
 
-If you use a coding agent with more than one account (work and personal, or a team seat and your own plan), the usual fix is a separate config folder per account: `CLAUDE_CONFIG_DIR` for Claude Code, `GROK_HOME` for Grok Build. That splits everything. Each folder gets its own history, skills, plugins and MCP logins, and every editor has to be told which folder to use. VS Code quietly falls back to a login screen.
+If you use a coding agent with more than one account (work and personal, or a team seat and your own plan), the usual fix is a separate config folder per account: `CLAUDE_CONFIG_DIR` for Claude Code, `GROK_HOME` for Grok Build, `CODEX_HOME` for Codex. That splits everything. Each folder gets its own history, skills, plugins and MCP logins, and every editor has to be told which folder to use. VS Code quietly falls back to a login screen.
 
-Rota takes the other route. Every app keeps using the default folder (`~/.claude` or `~/.grok`), and Rota swaps only the login inside it. The Claude Code CLI, its VS Code extension, T3 Code, the `grok` CLI and anything else built on them follow the switch on their own, with nothing to configure.
+Rota takes the other route. Every app keeps using the default folder (`~/.claude`, `~/.grok` or `~/.codex`), and Rota swaps only the login inside it. The Claude Code CLI, its VS Code extension, T3 Code, the `grok` and `codex` CLIs and anything else built on them follow the switch on their own, with nothing to configure.
 
 | Tool | What Rota swaps | What it never touches |
 |---|---|---|
-| Claude Code | The Claude login (Keychain on Mac, `~/.claude/.credentials.json` on Windows and Linux) and the account details in `~/.claude.json` | History, projects, skills, plugins, settings, MCP tool logins |
+| Claude Code | The Claude login (Keychain on Mac, `~/.claude/.credentials.json` on Windows and Linux) and the account details in `~/.claude.json` | History, projects, skills, plugins, settings, MCP tool logins. The one exception: when you press Fix on the "stops open conversations after a switch" check, Rota adds `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG` to `~/.claude/settings.json` (a backup is kept) |
 | Grok Build | The session login in `~/.grok/auth.json` | Your xAI API key in the same file, `config.toml`, sessions, MCP tool logins |
+| Codex | `tokens`, `last_refresh` and `agent_identity` in `~/.codex/auth.json` | `OPENAI_API_KEY`, `config.toml`, sessions, history, MCP tool logins |
 
 ## What it does
 
-- **Claude Code and Grok Build, side by side.** Accounts for both tools live in one menu, each tool with its own account in use.
+- **Claude Code, Grok Build and Codex, side by side.** Accounts for all three tools live in one menu, each tool with its own account in use.
 - **One-click switching** from the menu bar, the main window, or a global shortcut. Press `1`–`9` to pick an account, and Undo if you picked the wrong one.
-- **Usage at a glance.** Claude Code's 5-hour and weekly limits and Grok Build's weekly or monthly allowance for every account, with reset countdowns, so you can see who has room before you stall.
+- **Usage at a glance.** Claude Code's 5-hour and weekly limits, Grok Build's weekly or monthly allowance, and Codex's 5-hour and weekly windows (Plus and Pro) or single monthly window (Go) for every account, with reset countdowns, so you can see who has room before you stall.
 - **Heads-up before you hit a wall.** Notifications when the account in use nears a limit (80% by default), naming the idle account with the most room, plus warnings 5 days and 1 day before a login needs a fresh sign-in.
 - **Knows what didn't follow.** Rota lists running sessions that started on the old account and which app they're in, so you know what to restart.
-- **Fixes what would block a switch.** It finds `CLAUDE_CONFIG_DIR` pins and VS Code, Cursor or Windsurf settings that point at an account folder, and fixes the editor setting in one click (with a backup).
+- **Fixes what would block a switch.** It finds `CLAUDE_CONFIG_DIR` pins and VS Code, Cursor or Windsurf settings that point at an account folder, and fixes the editor setting in one click (with a backup). It also offers to turn off Claude Code's "this conversation belongs to another account" check, so open conversations carry on after a switch. You can ignore that offer.
 - **Moves you off per-account folders.** Imports existing `~/.claude-acc-*` folders, and later moves the ones nothing uses to the Trash. It never deletes anything outright.
 - **Screen-share friendly.** One button hides account names and emails everywhere, including the tray menu and notifications.
 
@@ -54,7 +55,9 @@ Logins are the only thing Rota touches, so it treats them carefully:
 
 Saved logins live in **macOS Keychain**, **Windows Credential Manager**, or **Linux Secret Service** (GNOME Keyring / KWallet), and only Rota's Rust core reads or writes them. They never reach the web UI. Inside each tool's own files, Rota swaps just the login, as the table above shows.
 
-Both tools renew their logins in the background, and a renewal replaces the old key for good. So Rota saves every renewal it sees, never renews the login a tool is using right now, and for Grok Build waits on Grok's own `auth.json.lock` before writing, so a renewal in progress is never overwritten. New accounts always sign in through the tool's own login: `claude auth login` or `grok login`.
+All three tools renew their logins in the background, and a renewal replaces the old key for good. So Rota saves every renewal it sees, never renews the login a tool is using right now, and waits on the tool's own lock before writing, so a renewal in progress is never overwritten. Grok Build has one lock, `auth.json.lock`. Codex has two, `auth.lock` and then `auth.json.lock`, and Rota takes them in that order. Codex renews only when its access token is about to expire, so Rota also holds off a switch for a few minutes around that moment and asks you to try again. New accounts always sign in through the tool's own login: `claude auth login`, `grok login` or `codex login`.
+
+For Codex, Rota needs the default file storage (`cli_auth_credentials_store = "file"`) and a ChatGPT sign-in, not an API key. If Codex keeps its login in the keychain or is signed in with an API key, Rota says so and changes nothing.
 
 The full design, including what was learned by testing against real accounts, is in [docs/design.md](docs/design.md).
 
@@ -66,7 +69,7 @@ Download the latest version from [Releases](https://github.com/JC-Coder/rota/rel
 - **Windows** (10 or 11): `Rota_<version>_x64-setup.exe`.
 - **Linux** (`x86_64` or `arm64`): `Rota_<version>_amd64.AppImage` / `Rota_<version>_aarch64.AppImage` (runs on any distro), or the `.deb` (Ubuntu/Debian) / `.rpm` (Fedora/RHEL) package. Updates to the `.deb` and `.rpm` ask for your password.
 
-You also need [Claude Code](https://docs.claude.com/en/docs/claude-code), [Grok Build](https://github.com/xai-org/grok-build), or both. Rota updates itself from then on: when a new version is out, it shows **Restart to update**.
+You also need at least one of [Claude Code](https://docs.claude.com/en/docs/claude-code), [Grok Build](https://github.com/xai-org/grok-build) or [Codex](https://github.com/openai/codex). Rota updates itself from then on: when a new version is out, it shows **Restart to update**.
 
 **First launch on a Mac.** Rota is signed but not yet notarised by Apple, so macOS blocks the first launch with "Apple could not verify Rota". Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. You only do this once; updates open normally.
 
@@ -127,7 +130,7 @@ In Settings (the gear button), it's worth doing three things once:
 - Press **Send a test notification**, so your OS asks to allow Rota's notifications.
 - Record a **global shortcut** to bring Rota up from any app.
 
-Sessions that are already running keep their account until they restart. Rota tells you which apps still have them open. In VS Code, **Developer: Reload Window** picks up the new login.
+Sessions that are already running keep their account until they restart. Rota tells you which apps still have them open. In VS Code, **Developer: Reload Window** picks up the new login. For Codex, that covers the CLI, the VS Code extension and the desktop app: each follows a switch once it restarts.
 
 ### Moving over from per-account folders
 
@@ -138,19 +141,18 @@ Add every account to Rota first, then remove any per-account Claude providers in
 **Does switching sign me out of my other accounts?**
 No. Each account's login is kept in your system keychain and swapped in place. Removing an account from Rota doesn't sign it out anywhere.
 
-**Can I use Claude Code and Grok Build accounts at the same time?**
-Yes. Each tool has its own account in use, so switching Grok accounts never touches your Claude login, and the other way round.
+**Can I use accounts for different tools at the same time?**
+Yes. Each tool has its own account in use, so switching Grok accounts never touches your Claude or Codex login, and the other way round.
 
 **Why does a Claude account need a fresh sign-in about once a month?**
-Claude Code logins last about 30 days, and renewing one doesn't extend that. Rota warns you ahead of time instead of letting it lapse mid-task. If a Grok login stops renewing, Rota marks that account as needing a new sign-in.
+Claude Code logins last about 30 days, and renewing one doesn't extend that. Rota warns you ahead of time instead of letting it lapse mid-task. If a Grok or Codex login stops renewing, Rota marks that account as needing a new sign-in.
 
-**Is this affiliated with Anthropic or xAI?**
-No. Rota is an independent project and isn't affiliated with or endorsed by Anthropic or xAI. Use it with accounts you own, under the terms that apply to them.
+**Is this affiliated with Anthropic, xAI or OpenAI?**
+No. Rota is an independent project and isn't affiliated with or endorsed by Anthropic, xAI or OpenAI. Use it with accounts you own, under the terms that apply to them.
 
 ## Roadmap
 
 - Notarised Mac downloads, so the first launch needs no extra step
-- Codex support, using the same keep-the-folder, swap-the-login approach
 - Other coding agents that have accounts and usage limits
 
 ## Contributing

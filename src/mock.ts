@@ -220,7 +220,7 @@ export const mockApi: RotaApi = {
     return false;
   },
   async appVersion() {
-    return "0.2.0";
+    return "0.3.0";
   },
   async updateStatus() {
     return null;

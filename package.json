@@ -1,7 +1,7 @@
 {
   "name": "rota",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Switch the Claude Code, Grok Build or Codex account every app uses, in one click.",
   "license": "MIT",
   "repository": "github:JC-Coder/rota",

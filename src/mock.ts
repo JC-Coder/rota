@@ -210,7 +210,8 @@ export const mockApi: RotaApi = {
     await wait(300);
     folders = folders.filter((f) => f.path !== path);
   },
-  async openMain() {
+  async openMain(target) {
+    if (target) sessionStorage.setItem("rota.openTarget", target);
     location.assign("/");
   },
   async closePanel() {},
@@ -235,7 +236,12 @@ export const mockApi: RotaApi = {
   onUpdate() {
     return () => {};
   },
-  onOpenTarget() {
+  onOpenTarget(cb) {
+    const target = sessionStorage.getItem("rota.openTarget");
+    if (target) {
+      sessionStorage.removeItem("rota.openTarget");
+      cb(target);
+    }
     return () => {};
   },
   onPanelShown() {

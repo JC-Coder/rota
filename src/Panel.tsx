@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { AppWindow, Power, RefreshCw, Settings2 } from "lucide-react";
+import { ArrowUpRight, Plus, Power, RefreshCw, Settings2 } from "lucide-react";
 import { apiPromise, errorText, type RotaApi } from "./api";
 import type { Account, Settings, Stale, Tool } from "./types";
+import { Providers, useProviders, ProviderLogo } from "./Providers";
 import { TOOLS, TOOL_LABEL } from "./types";
-import { Avatar, Button, Meter } from "./components";
+import { Avatar, Button, InUse, Meter } from "./components";
 import { betterAccount, hideAccount, loginHealth, mainLimits, noMeterText, peak, resetText, staleText, updatedText } from "./format";
 
 const DAY = 86_400_000;
@@ -105,18 +106,10 @@ export default function Panel() {
 
   const hidden = settings?.hideDetails ?? false;
   const shown = useMemo(() => (hidden && accounts ? accounts.map(hideAccount) : accounts), [accounts, hidden]);
-  const sections = useMemo<Section[]>(
-    () =>
-      TOOLS.filter((t) => (shown ?? []).some((a) => a.tool === t)).map((tool) => ({
-        tool,
-        live: (shown ?? []).find((a) => a.tool === tool && a.isLive) ?? null,
-        bench: (shown ?? []).filter((a) => a.tool === tool && !a.isLive),
-      })),
-    [shown],
-  );
-  const mixed = sections.length > 1;
-  const lives = sections.flatMap((s) => (s.live ? [s.live] : []));
-  const switchable = useMemo(() => sections.flatMap((s) => s.bench), [sections]);
+  const providers = useProviders(shown);
+  const { selected } = providers;
+  const live = selected?.live;
+  const switchable = selected?.bench ?? [];
 
   const switchTo = useCallback(async (a: Account) => {
     if (!api || busy) return;
@@ -143,8 +136,8 @@ export default function Panel() {
   }, [api, switchable, switchTo]);
 
   const insight = useMemo(
-    () => pickInsight(sections, stale, (id) => shown?.find((a) => a.id === id)?.name, switchTo, (id) => api?.openMain(`account:${id}`)),
-    [sections, stale, shown, switchTo, api],
+    () => selected && pickInsight(selected, stale, (id) => shown?.find((a) => a.id === id)?.name, switchTo, (id) => api?.openMain(`account:${id}`)),
+    [selected, stale, shown, switchTo, api],
   );
 
   const notes = (
@@ -162,10 +155,10 @@ export default function Panel() {
       {error && <p className="mx-3 mb-1 rounded-lg bg-alert/10 px-3 py-2 text-[12.5px] text-alert" role="alert">{error}</p>}
     </>
   );
-  const freshest = lives.map((a) => a.lastUsage?.fetchedAt).filter((t): t is number => t !== undefined);
+  const fetchedAt = live?.lastUsage?.fetchedAt;
 
   return (
-    <div ref={root} tabIndex={-1} className="panel flex w-[340px] flex-col overflow-hidden">
+    <div ref={root} tabIndex={-1} className="panel flex max-h-[720px] w-[340px] flex-col overflow-hidden">
       {accounts === null ? (
         <div className="grid gap-3 p-4" aria-busy>
           <div className="h-32 animate-pulse rounded-xl bg-sunken" />
@@ -179,49 +172,47 @@ export default function Panel() {
         </div>
       ) : (
         <>
-          {mixed && notes}
-          {sections.map(({ tool, live, bench }, idx) => {
-            const offset = sections.slice(0, idx).reduce((n, s) => n + s.bench.length, 0);
-            return (
-              <div key={tool} className={mixed && idx > 0 ? "mt-1 border-t border-line/70" : undefined}>
-                {mixed && <p className="px-4 pt-3 text-[11.5px] font-semibold text-muted">{TOOL_LABEL[tool]}</p>}
-                {live ? <LiveBlock account={live} onOpen={() => api?.openMain(`account:${live.id}`)} /> : (
-                  <p className="px-4 pb-2 pt-4 text-[13px] text-muted">No account is in use. Pick one below.</p>
-                )}
-
-                {!mixed && notes}
-
-                {bench.length > 0 && (
-                  <ul className="grid max-h-[300px] gap-0.5 overflow-y-auto px-2 pb-1 pt-1">
-                    {bench.map((a, i) => (
-                      <BenchItem key={a.id} account={a} index={offset + i} busy={busy} onSwitch={() => switchTo(a)} onOpen={() => api?.openMain(`account:${a.id}`)} />
-                    ))}
-                  </ul>
-                )}
-              </div>
-            );
-          })}
+          <header className="mx-4 flex items-center justify-between gap-7 border-b border-line py-4">
+            <Providers {...providers} threshold={settings?.usageThreshold} panel />
+            {providers.sections.length === 1 && (
+              <span className="flex items-center gap-2 px-1 text-xs font-bold"><ProviderLogo tool={selected.tool} />{TOOL_LABEL[selected.tool]}</span>
+            )}
+            <IconButton label={`Add ${TOOL_LABEL[selected.tool]} account`} onClick={() => api?.openMain(`add:${selected.tool}`)}><Plus size={17} /></IconButton>
+          </header>
+          {live ? <LiveBlock account={live} onOpen={() => api?.openMain(`account:${live.id}`)} /> : (
+            <p className="px-4 pb-2 pt-4 text-[13px] text-muted">No account is in use. Pick one below.</p>
+          )}
+          {notes}
+          {switchable.length > 0 && (
+            <ul key={selected.tool} className="grid max-h-[300px] overflow-y-auto px-2 py-1">
+              {switchable.map((a, i) => (
+                <BenchItem key={a.id} account={a} index={i} busy={busy} onSwitch={() => switchTo(a)} onOpen={() => api?.openMain(`account:${a.id}`)} />
+              ))}
+            </ul>
+          )}
         </>
       )}
 
-      <footer className="mt-1 flex items-center gap-1 border-t border-line/70 px-2 py-1.5">
-        {freshest.length > 0 ? (
+      <footer className="group mx-4 mt-1 flex shrink-0 items-center gap-1 border-t border-line py-2">
+        {live && fetchedAt ? (
           <button
-            className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1 text-left text-[11.5px] text-muted hover:text-ink"
-            onClick={() => api && lives.forEach((a) => refresh(api, a.id))}
+            className="flex min-w-0 flex-1 items-center gap-2.5 rounded-md py-1 text-left text-[11.5px] text-muted hover:text-ink"
+            onClick={() => api && refresh(api, live.id)}
             title="Check usage now"
           >
             <RefreshCw size={12} className={refreshing ? "animate-spin" : ""} />
-            <span className="truncate">{refreshing ? "Checking…" : updatedText(Math.min(...freshest))}</span>
+            <span className="truncate">{refreshing ? "Checking…" : updatedText(fetchedAt)}</span>
           </button>
         ) : (
           <span className="flex-1" />
         )}
-        <IconButton label="Settings" onClick={() => api?.openMain("settings")}><Settings2 size={15} /></IconButton>
-        <IconButton label="Quit Rota" onClick={() => api?.quit()}><Power size={15} /></IconButton>
-        <Button variant="solid" className="ml-1 h-7 px-2.5 text-[12.5px]" icon={<AppWindow size={14} />} onClick={() => api?.openMain()}>
-          Open Rota
-        </Button>
+        <div className="pointer-events-none flex opacity-0 transition-opacity focus-within:pointer-events-auto focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100">
+          <IconButton label="Settings" onClick={() => api?.openMain("settings")}><Settings2 size={15} /></IconButton>
+          <IconButton label="Quit Rota" onClick={() => api?.quit()}><Power size={15} /></IconButton>
+        </div>
+        <button className="flex items-center gap-1 py-1 text-[13px] font-bold hover:underline" onClick={() => api?.openMain()}>
+          Open Rota <ArrowUpRight size={14} strokeWidth={2.5} />
+        </button>
       </footer>
     </div>
   );
@@ -231,22 +222,17 @@ function LiveBlock({ account, onOpen }: { account: Account; onOpen(): void }) {
   const main = mainLimits(account);
   const limits = main.length > 0 ? main : (account.lastUsage?.limits ?? []).slice(0, 2);
   return (
-    <section data-color={account.color} className="grid gap-3.5 px-4 pb-3 pt-4">
+    <section data-color={account.color} className="grid gap-4 px-4 pb-4 pt-5">
       <button className="flex min-w-0 items-center gap-2.5 text-left" onClick={onOpen} title="Details">
-        <Avatar account={account} size={32} />
+        <Avatar account={account} size={33} />
         <span className="min-w-0 flex-1">
-          <span className="flex items-center gap-2">
-            <span className="truncate text-[15px] font-bold tracking-tight">{account.name}</span>
-            <span className="shrink-0 rounded-full bg-acc-soft px-1.5 py-px text-[10.5px] font-semibold text-acc">In use</span>
-          </span>
-          <span className="block truncate text-xs text-muted">
-            {account.email}
-            {account.plan ? `, ${account.plan}` : ""}
-          </span>
+          <span className="block truncate text-[15px] font-bold">{account.name}</span>
+          {account.plan && <span className="block truncate text-xs text-muted">{account.plan}</span>}
         </span>
+        <InUse />
       </button>
       {limits.length > 0 ? (
-        <div className="grid gap-3">
+        <div className="grid gap-4">
           {limits.map((l) => <Meter key={l.kind} limit={l} />)}
         </div>
       ) : (
@@ -260,27 +246,19 @@ function LiveBlock({ account, onOpen }: { account: Account; onOpen(): void }) {
 
 function BenchItem({ account, index, busy, onSwitch, onOpen }: { account: Account; index: number; busy: boolean; onSwitch(): void; onOpen(): void }) {
   const health = loginHealth(account);
-  const [session, week] = mainLimits(account);
   return (
-    <li data-color={account.color} className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-sunken/70">
+    <li className="flex items-center gap-2.5 rounded-lg px-2 py-1 hover:bg-sunken/70">
       <button className="flex min-w-0 flex-1 items-center gap-2.5 text-left" onClick={onOpen} title="Details">
-        <Avatar account={account} size={24} />
-        <span className="min-w-0 flex-1 truncate text-[13px] font-semibold">{account.name}</span>
-        {health === "expired" ? (
-          <span className="shrink-0 text-[11.5px] font-semibold text-alert">Signed out</span>
-        ) : (
-          <span className="grid w-16 shrink-0 gap-1" aria-label="Usage">
-            {session && <Meter limit={session} size="sm" />}
-            {week && <Meter limit={week} size="sm" />}
-          </span>
-        )}
+        <Avatar account={account} size={33} />
+        <span className="flex-1 truncate text-[13px]">{account.name}</span>
+        {health === "expired" && <span className="shrink-0 text-xs text-alert">Signed out</span>}
       </button>
       {health === "expired" ? (
-        <Button className="h-7 px-2.5 text-[12px]" onClick={onOpen}>Sign in</Button>
+        <button className="px-3 py-1.5 text-[13px] hover:underline" onClick={onOpen}>Sign in</button>
       ) : (
-        <Button variant="outline" className="h-7 px-2.5 text-[12px]" disabled={busy} onClick={onSwitch} title={index < 9 ? `Switch (${index + 1})` : "Switch"}>
+        <button className="px-3 py-1.5 text-[13px] hover:underline disabled:opacity-50" disabled={busy} onClick={onSwitch} title={index < 9 ? `Switch (${index + 1})` : "Switch"}>
           Switch
-        </Button>
+        </button>
       )}
     </li>
   );
@@ -288,7 +266,7 @@ function BenchItem({ account, index, busy, onSwitch, onOpen }: { account: Accoun
 
 function IconButton({ label, onClick, children }: { label: string; onClick(): void; children: React.ReactNode }) {
   return (
-    <button onClick={onClick} aria-label={label} title={label} className="grid size-7 place-items-center rounded-md text-muted hover:bg-sunken hover:text-ink">
+    <button onClick={onClick} aria-label={label} title={label} className="grid size-7 place-items-center rounded-md hover:bg-sunken">
       {children}
     </button>
   );
@@ -296,34 +274,28 @@ function IconButton({ label, onClick, children }: { label: string; onClick(): vo
 
 /** The one thing most worth knowing right now, most urgent first. */
 function pickInsight(
-  sections: Section[],
+  { tool, live, bench }: Section,
   stale: Record<Tool, Stale | null>,
   nameOf: (id: string) => string | undefined,
   switchTo: (a: Account) => void,
   open: (id: string) => void,
 ): Insight | null {
-  for (const { tool, live } of sections) {
-    const st = stale[tool];
-    if (live && st && st.count > 0) return { text: staleText(st, live, nameOf), tone: "warn" };
+  const st = stale[tool];
+  if (live && st && st.count > 0) return { text: staleText(st, live, nameOf), tone: "warn" };
+  const better = betterAccount(live, bench);
+  if (live && better) {
+    return {
+      text: `${live.name} is at ${Math.round(peak(live))}%. ${better.name} has more room.`,
+      tone: "warn",
+      action: { label: "Switch", run: () => switchTo(better) },
+    };
   }
-  for (const { live, bench } of sections) {
-    const better = betterAccount(live, bench);
-    if (live && better) {
-      return {
-        text: `${live.name} is at ${Math.round(peak(live))}%. ${better.name} has more room.`,
-        tone: "warn",
-        action: { label: "Switch", run: () => switchTo(better) },
-      };
-    }
+  const full = live && mainLimits(live).find((l) => l.percent >= 100 && (live.tool !== "claude" || l.kind === "session"));
+  if (live && full) {
+    const spent = SPENT[full.kind] ?? "allowance";
+    return { text: `${live.name} has used its whole ${spent}. It ${resetText(full.resetsAt)}.`, tone: "warn" };
   }
-  for (const { live } of sections) {
-    const full = live && mainLimits(live).find((l) => l.percent >= 100 && (live.tool !== "claude" || l.kind === "session"));
-    if (live && full) {
-      const spent = SPENT[full.kind] ?? "allowance";
-      return { text: `${live.name} has used its whole ${spent}. It ${resetText(full.resetsAt)}.`, tone: "warn" };
-    }
-  }
-  const all = sections.flatMap((s) => (s.live ? [s.live, ...s.bench] : s.bench));
+  const all = live ? [live, ...bench] : bench;
   const expired = all.find((a) => loginHealth(a) === "expired");
   if (expired) {
     return { text: `${expired.name} is signed out.`, tone: "warn", action: { label: "Sign in", run: () => open(expired.id) } };
@@ -336,12 +308,6 @@ function pickInsight(
       tone: "info",
       action: { label: "Sign in", run: () => open(soon.id) },
     };
-  }
-  for (const { live, bench } of sections) {
-    const roomiest = bench.filter((a) => loginHealth(a) === "good" && a.lastUsage).sort((a, b) => peak(a) - peak(b))[0];
-    if (live && roomiest && peak(roomiest) < peak(live)) {
-      return { text: `If you need to switch, ${roomiest.name} has the most room (${Math.round(peak(roomiest))}% used).`, tone: "info" };
-    }
   }
   return null;
 }

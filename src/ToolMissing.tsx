@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Check, Copy, RefreshCw } from "lucide-react";
+import { ProviderLogo } from "./Providers";
 import { Button } from "./components";
 import { isMac } from "./shortcut";
 import { TOOL_LABEL, type Tool } from "./types";
@@ -29,19 +30,19 @@ export function ToolMissing({ tools, onCheck, compact }: { tools: Tool[]; onChec
   const several = tools.length > 1;
   const names = tools.map((t) => TOOL_LABEL[t]).join(" or ");
   return (
-    <div className="grid gap-5 rounded-2xl border border-line bg-surface p-6">
+    <div className="grid gap-5 py-4">
       {!compact && (
         <div>
           <h2 className="text-lg font-bold tracking-tight">Install {names} first</h2>
           <p className="mt-1 text-[13px] text-muted">
             Rota signs in through {several ? "the tool" : names} and switches the account it uses.{" "}
-            {several ? "Neither is" : "It isn't"} installed on this computer, or Rota can't find {several ? "them" : "it"}.
+            {several ? "None are" : "It isn't"} installed on this computer, or Rota can't find {several ? "them" : "it"}.
           </p>
         </div>
       )}
       {tools.map((t) => (
         <div key={t} className="grid gap-3">
-          {several && <h3 className="text-[13px] font-semibold text-muted">{TOOL_LABEL[t]}</h3>}
+          {several && <h3 className="flex items-center gap-2 border-t border-line pt-4 text-sm font-bold"><ProviderLogo tool={t} />{TOOL_LABEL[t]}</h3>}
           {INSTALL[t].map((i) => (
             <Command key={i.command} label={i.label} command={i.command} />
           ))}

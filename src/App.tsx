@@ -4,7 +4,8 @@ import { Eye, EyeOff, Plus, Settings2, X } from "lucide-react";
 import { apiPromise, errorText, type RotaApi } from "./api";
 import type { Account, AccountColor, Importable, OldFolder, Settings, SetupIssue, Stale, SyncOutcome, Tool, ToolStatus, UpdateInfo } from "./types";
 import { COLORS, TOOLS, TOOL_LABEL } from "./types";
-import { BenchRow, Button, OnShift, ToolHeading, type ActionHandlers } from "./components";
+import { BenchRow, Button, OnShift, type ActionHandlers } from "./components";
+import { ProviderLogo, Providers, useProviders } from "./Providers";
 import { AddSheet, type Prefill } from "./AddSheet";
 import { SettingsSheet } from "./SettingsSheet";
 import { DetailSheet } from "./DetailSheet";
@@ -110,6 +111,11 @@ export default function App() {
     });
   }, [reload, checkStale]);
 
+  // The current login may have changed since startup or a previous switch.
+  useEffect(() => {
+    if (adding && api) api.findImportable().then(setImportable).catch(() => {});
+  }, [adding, api]);
+
   // Sessions get restarted outside Rota, so look again now and then while any are left.
   const anyStale = TOOLS.some((t) => stale[t]?.count);
   useEffect(() => {
@@ -171,7 +177,13 @@ export default function App() {
     const offUpdate = api.onUpdate(setUpdate);
     const offTarget = api.onOpenTarget((t) => {
       setAdding(false);
-      if (t === "settings") {
+      const tool = TOOLS.find((tool) => t === `add:${tool}`);
+      if (tool) {
+        setSetupOpen(false);
+        setDetailId(null);
+        setPrefill({ tool, name: "", email: "" });
+        setAdding(true);
+      } else if (t === "settings") {
         setDetailId(null);
         setSetupOpen(true);
       } else if (t.startsWith("account:")) {
@@ -204,17 +216,11 @@ export default function App() {
 
   const hidden = settings?.hideDetails ?? false;
   const shown = useMemo(() => (hidden && accounts ? accounts.map(hideAccount) : accounts), [accounts, hidden]);
-  const sections = useMemo(
-    () =>
-      TOOLS.filter((t) => (shown ?? []).some((a) => a.tool === t)).map((tool) => ({
-        tool,
-        live: (shown ?? []).find((a) => a.tool === tool && a.isLive) ?? null,
-        bench: (shown ?? []).filter((a) => a.tool === tool && !a.isLive),
-      })),
-    [shown],
-  );
-  const mixed = sections.length > 1;
-  const switchable = useMemo(() => sections.flatMap((s) => s.bench), [sections]);
+  const providers = useProviders(shown);
+  const { selected } = providers;
+  const { tool, live, bench } = selected ?? { tool: TOOLS[0], live: null, bench: [] };
+  const toolStale = stale[tool];
+  const suggestion = selected && betterAccount(live, bench);
 
   const nameOf = (id: string) => shown?.find((a) => a.id === id)?.name;
   const noticeText =
@@ -309,20 +315,20 @@ export default function App() {
         openAdd(null);
       }
       const n = Number(e.key);
-      if (n >= 1 && n <= 9 && switchable[n - 1]) switchTo(switchable[n - 1]);
+      if (n >= 1 && n <= 9 && bench[n - 1]) switchTo(bench[n - 1]);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [adding, setupOpen, detailId, switchable, switchTo]);
+  }, [adding, setupOpen, detailId, bench, switchTo]);
 
   const nextColor: AccountColor =
     COLORS.find((c) => !(accounts ?? []).some((a) => a.color === c)) ?? COLORS[(accounts?.length ?? 0) % COLORS.length];
 
 
   return (
-    <div className="mx-auto flex min-h-full max-w-xl flex-col px-4 pb-24 pt-5 sm:px-6">
-      <header className="mb-5 flex items-center justify-between">
-        <h1 className="flex items-center gap-2 text-[22px] font-extrabold tracking-[-0.03em]">
+    <div className="mx-auto flex min-h-full max-w-2xl flex-col px-5 pb-20 pt-4 sm:px-6">
+      <header className="flex items-center justify-between border-b border-line pb-4">
+        <h1 className="flex items-center gap-2 text-xl font-bold tracking-[-0.03em]">
           <RotaMark />
           Rota
         </h1>
@@ -345,7 +351,7 @@ export default function App() {
             <Settings2 size={16} />
             {issues.length > 0 && <span className="absolute right-1.5 top-1.5 size-1.5 rounded-full bg-soon" />}
           </button>
-          <Button variant="solid" onClick={() => openAdd(null)} icon={<Plus size={15} />} title="Add account (N)">
+          <Button onClick={() => openAdd(null)} icon={<Plus size={17} />} title="Add account (N)">
             Add account
           </Button>
         </div>
@@ -354,7 +360,7 @@ export default function App() {
       {issues.some((i) => i.fixable && !i.ignorable) && !notice && (
         <button
           onClick={() => setSetupOpen(true)}
-          className="mb-4 w-full rounded-xl border border-line bg-surface px-4 py-3 text-left text-[13px] hover:border-ink/30"
+          className="w-full border-b border-line py-3 text-left text-xs hover:bg-sunken"
         >
           <span className="font-semibold">{issues.filter((i) => i.fixable && !i.ignorable).map((i) => i.app).join(" and ")} won't follow your switches yet.</span>{" "}
           <span className="text-muted">Fix it in Settings</span>
@@ -364,7 +370,7 @@ export default function App() {
       {!issues.some((i) => i.fixable && !i.ignorable) && issues.some((i) => i.ignorable) && !notice && (
         <button
           onClick={() => setSetupOpen(true)}
-          className="mb-4 w-full rounded-xl border border-line bg-surface px-4 py-3 text-left text-[13px] hover:border-ink/30"
+          className="w-full border-b border-line py-3 text-left text-xs hover:bg-sunken"
         >
           <span className="font-semibold">Claude Code will stop open conversations after a switch.</span>{" "}
           <span className="text-muted">Fix it in Settings</span>
@@ -377,7 +383,7 @@ export default function App() {
             initial={{ opacity: 0, y: -6 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -6 }}
-            className="mb-4 flex items-start gap-3 rounded-xl border border-soon/40 bg-soon/10 px-4 py-3 text-[13px]"
+            className="my-4 flex items-start gap-3 rounded-xl border border-soon/40 bg-soon/10 px-4 py-3 text-[13px]"
             role="status"
           >
             <p className="flex-1">{noticeText}</p>
@@ -400,20 +406,17 @@ export default function App() {
         </div>
       )}
 
-      {TOOLS.filter((t) => {
-        const s = status[t];
-        return s && !s.path && (accounts ?? []).some((a) => a.tool === t);
-      }).map((t) => (
-        <div key={t} className="mb-4 grid gap-3">
+      {selected && status[tool] && !status[tool].path && (
+        <div className="my-4 grid gap-3">
           <div className="flex items-center gap-3 rounded-xl border border-soon/40 bg-soon/10 px-4 py-3 text-[13px]">
-            <p className="flex-1">Rota can't find {TOOL_LABEL[t]}. Switching still works, but adding accounts and signing in again need it.</p>
-            <button className="font-semibold underline-offset-2 hover:underline" onClick={() => setShowInstall((v) => (v === t ? null : t))}>
-              {showInstall === t ? "Hide" : "How to install"}
+            <p className="flex-1">Rota can't find {TOOL_LABEL[tool]}. Switching still works, but adding accounts and signing in again need it.</p>
+            <button className="font-semibold underline-offset-2 hover:underline" onClick={() => setShowInstall((v) => (v === tool ? null : tool))}>
+              {showInstall === tool ? "Hide" : "How to install"}
             </button>
           </div>
-          {showInstall === t && <ToolMissing tools={[t]} compact onCheck={() => checkTool(t)} />}
+          {showInstall === tool && <ToolMissing tools={[tool]} compact onCheck={() => checkTool(tool)} />}
         </div>
-      ))}
+      )}
 
       {accounts === null ? (
         <Skeleton />
@@ -428,86 +431,81 @@ export default function App() {
           onAddFound={(i) => openAdd({ name: i.suggestedName, email: i.email, current: i.current, tool: i.tool })}
         />
       ) : (
-        <LayoutGroup>
-          {sections.map(({ tool, live, bench }, idx) => {
-            const toolStale = stale[tool];
-            const suggestion = betterAccount(live, bench);
-            const offset = sections.slice(0, idx).reduce((n, s) => n + s.bench.length, 0);
-            return (
-              <section key={tool} className={idx > 0 ? "mt-9" : undefined}>
-                {mixed && <ToolHeading>{TOOL_LABEL[tool]}</ToolHeading>}
-                {live ? (
-                  <OnShift
-                    account={live}
-                    onOpen={() => setDetailId(live.id)}
-                    collapsed={liveCollapsed[tool]}
-                    onToggle={() =>
-                      setLiveCollapsed((cur) => {
-                        const next = { ...cur, [tool]: !cur[tool] };
-                        try {
-                          localStorage.setItem(COLLAPSED_KEY, JSON.stringify(next));
-                        } catch {
-                          // Not remembered; the card still toggles.
-                        }
-                        return next;
-                      })
-                    }
-                    refreshing={refreshing === tool}
-                    switchedAt={switchedAt}
-                    onRefresh={async () => {
-                      if (!api) return;
-                      setRefreshing(tool);
-                      await api.refreshUsage(live.id).catch((e) => showToast({ text: errorText(e), tone: "alert" }));
-                      await reload(api);
-                      setRefreshing(null);
-                    }}
-                  />
-                ) : (
-                  <div className="rounded-2xl border border-dashed border-line p-5 text-[13px] text-muted">
-                    No account is in use right now. Pick one below and {TOOL_LABEL[tool]} will use it everywhere.
-                  </div>
-                )}
+        <div className="flex flex-col items-start sm:flex-row sm:gap-5">
+          <Providers {...providers} threshold={settings?.usageThreshold} />
+          <LayoutGroup>
+            <section key={selected.tool} className="w-full min-w-0 flex-1">
+              {live ? (
+                <OnShift
+                  account={live}
+                  onOpen={() => setDetailId(live.id)}
+                  collapsed={liveCollapsed[tool]}
+                  onToggle={() =>
+                    setLiveCollapsed((cur) => {
+                      const next = { ...cur, [tool]: !cur[tool] };
+                      try {
+                        localStorage.setItem(COLLAPSED_KEY, JSON.stringify(next));
+                      } catch {
+                        // Not remembered; the card still toggles.
+                      }
+                      return next;
+                    })
+                  }
+                  refreshing={refreshing === tool}
+                  switchedAt={switchedAt}
+                  onRefresh={async () => {
+                    if (!api) return;
+                    setRefreshing(tool);
+                    await api.refreshUsage(live.id).catch((e) => showToast({ text: errorText(e), tone: "alert" }));
+                    await reload(api);
+                    setRefreshing(null);
+                  }}
+                />
+              ) : (
+                <div className="rounded-2xl border border-dashed border-line p-5 text-[13px] text-muted">
+                  No account is in use right now. Pick one below and {TOOL_LABEL[tool]} will use it everywhere.
+                </div>
+              )}
 
-                <AnimatePresence>
-                  {live && toolStale && toolStale.count > 0 && !staleDismissed[tool] && (
-                    <motion.div
-                      initial={{ opacity: 0, y: -4 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -4 }}
-                      className="mt-3 flex items-start gap-3 rounded-xl border border-line bg-surface px-4 py-3 text-[13px]"
-                      role="status"
-                    >
-                      <p className="flex-1">{staleText(toolStale, live, nameOf)}</p>
-                      <button onClick={() => setStaleDismissed((d) => ({ ...d, [tool]: true }))} aria-label="Hide until the next switch" title="Hide until the next switch" className="text-muted hover:text-ink">
-                        <X size={15} />
-                      </button>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-
-                {suggestion && live && (
-                  <div data-color={suggestion.color} className="mt-3 flex items-center gap-3 rounded-xl bg-acc-soft px-4 py-3 text-[13px]">
-                    <p className="flex-1">
-                      {live.name} is at {Math.round(peak(live))}%. {suggestion.name} has more room.
-                    </p>
-                    <Button variant="outline" onClick={() => switchTo(suggestion)}>Switch to {suggestion.name}</Button>
-                  </div>
+              <AnimatePresence>
+                {live && toolStale && toolStale.count > 0 && !staleDismissed[tool] && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -4 }}
+                    className="mt-3 flex items-start gap-3 rounded-xl border border-line bg-surface px-4 py-3 text-[13px]"
+                    role="status"
+                  >
+                    <p className="flex-1">{staleText(toolStale, live, nameOf)}</p>
+                    <button onClick={() => setStaleDismissed((d) => ({ ...d, [tool]: true }))} aria-label="Hide until the next switch" title="Hide until the next switch" className="text-muted hover:text-ink">
+                      <X size={15} />
+                    </button>
+                  </motion.div>
                 )}
+              </AnimatePresence>
 
-                {bench.length > 0 && (
-                  <>
-                    <h2 className="mb-2 mt-7 px-1 text-[13px] font-semibold text-muted">Ready to switch</h2>
-                    <ul className="grid gap-1.5">
-                      {bench.map((a, i) => (
-                        <BenchRow key={a.id} account={a} index={offset + i} h={handlers} busy={busy} onSwitch={() => switchTo(a)} onOpen={() => setDetailId(a.id)} />
-                      ))}
-                    </ul>
-                  </>
-                )}
-              </section>
-            );
-          })}
-        </LayoutGroup>
+              {suggestion && live && (
+                <div data-color={suggestion.color} className="mt-3 flex items-center gap-3 rounded-xl bg-acc-soft px-4 py-3 text-[13px]">
+                  <p className="flex-1">
+                    {live.name} is at {Math.round(peak(live))}%. {suggestion.name} has more room.
+                  </p>
+                  <Button variant="outline" onClick={() => switchTo(suggestion)}>Switch to {suggestion.name}</Button>
+                </div>
+              )}
+
+              {bench.length > 0 && (
+                <>
+                  <h2 className="border-t border-line pb-1 pt-5 text-sm font-bold">Ready to switch</h2>
+                  <ul className="grid">
+                    {bench.map((a, i) => (
+                      <BenchRow key={a.id} account={a} index={i} h={handlers} busy={busy} onSwitch={() => switchTo(a)} onOpen={() => setDetailId(a.id)} />
+                    ))}
+                  </ul>
+                </>
+              )}
+            </section>
+          </LayoutGroup>
+        </div>
       )}
 
       <AddSheet
@@ -516,14 +514,17 @@ export default function App() {
         defaultColor={nextColor}
         prefill={prefill}
         status={status}
-        withAccounts={TOOLS.filter((t) => (accounts ?? []).some((a) => a.tool === t))}
+        accounts={accounts ?? []}
+        importable={importable}
+        hidden={hidden}
         onCheckTool={checkTool}
         onCancel={() => api?.cancelSignIn()}
-        onSignIn={async (tool, name, color, email) => {
+        onSignIn={async (tool, name, color, email, current) => {
           if (!api) return;
           try {
-            const a = prefill?.current ? await api.importCurrent(tool, name, color) : await api.addAccount(tool, name, color, email);
+            const a = current ? await api.importCurrent(tool, name, color) : await api.addAccount(tool, name, color, email);
             await reload(api);
+            providers.select(a.tool);
             setImportable((l) => l.filter((x) => x.tool !== a.tool || x.email.toLowerCase() !== a.email.toLowerCase()));
             const s = hidden ? hideAccount(a) : a;
             showToast({ text: `Added ${s.name} (${s.email}).` });
@@ -660,7 +661,7 @@ function Skeleton() {
 
 function Empty({ importable, hidden, mixed, onAdd, onAddFound }: { importable: Importable[]; hidden: boolean; mixed: boolean; onAdd(): void; onAddFound(i: Importable): void }) {
   return (
-    <div className="grid gap-5 rounded-2xl border border-line bg-surface p-6">
+    <div className="grid gap-5 py-6">
       <div>
         <h2 className="text-lg font-bold tracking-tight">{mixed ? "Add your first account" : "Add your first Claude account"}</h2>
         <p className="mt-1 text-[13px] text-muted">
@@ -675,7 +676,8 @@ function Empty({ importable, hidden, mixed, onAdd, onAddFound }: { importable: I
           <p className="text-[13px] font-semibold">Found on this computer</p>
           <p className="text-[13px] text-muted">Your current login is added as is. Others sign in fresh, so their folder keeps working on its own.</p>
           {importable.map((i) => (
-            <div key={i.path} className="flex items-center gap-3 rounded-xl bg-sunken px-3 py-2.5">
+            <div key={i.path} className="flex items-center gap-3 border-b border-line py-3">
+              <ProviderLogo tool={i.tool} />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm font-semibold">{hidden ? HIDDEN : i.email}</span>
                 <span className="block truncate text-xs text-muted">

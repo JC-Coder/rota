@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { Check, Trash2, X } from "lucide-react";
 import type { Importable, OldFolder, Settings, SetupIssue, Theme, Tool, ToolStatus, UpdateInfo } from "./types";
 import { TOOLS, TOOL_LABEL } from "./types";
+import { ProviderLogo } from "./Providers";
 import { Button, Toggle } from "./components";
 import { isMac, shortcutLabel, toAccelerator } from "./shortcut";
 import { HIDDEN } from "./format";
@@ -73,14 +74,14 @@ export function SettingsSheet(p: {
             </Dialog.Overlay>
             <Dialog.Content asChild forceMount onEscapeKeyDown={(e) => recording && e.preventDefault()}>
               <motion.div
-                className="fixed inset-x-0 bottom-0 mx-auto max-h-[88vh] max-w-md overflow-y-auto rounded-t-2xl border border-line bg-surface p-6 shadow-[0_-8px_40px_rgba(15,23,35,0.18)] focus:outline-none sm:bottom-auto sm:top-[6vh] sm:rounded-2xl"
+                className="sheet px-5 pb-5"
                 initial={{ y: 40, opacity: 0 }}
                 animate={{ y: 0, opacity: 1 }}
                 exit={{ y: 40, opacity: 0 }}
                 transition={{ type: "spring", stiffness: 380, damping: 34 }}
               >
-                <div className="mb-2 flex items-start justify-between gap-4">
-                  <Dialog.Title className="text-lg font-bold tracking-tight">Settings</Dialog.Title>
+                <div className="sticky top-0 z-10 flex items-center justify-between gap-4 border-b border-line bg-surface py-3">
+                  <Dialog.Title className="text-base font-bold">Settings</Dialog.Title>
                   <Dialog.Description className="sr-only">Rota preferences, notifications and app setup.</Dialog.Description>
                   <Dialog.Close className="grid size-8 place-items-center rounded-lg text-muted hover:bg-sunken hover:text-ink" aria-label="Close">
                     <X size={16} />
@@ -226,14 +227,14 @@ export function SettingsSheet(p: {
 
                 <Section title="Make every app follow Rota">
                   {p.issues.length === 0 && fixed.length === 0 ? (
-                    <p className="flex items-center gap-2 rounded-xl bg-sunken px-4 py-3 text-[13px]">
+                    <p className="flex items-center gap-2 py-2 text-[13px]">
                       <Check size={15} className="text-[var(--acc-lime)]" />
                       Every app Rota knows about follows your switches.
                     </p>
                   ) : (
                     <ul className="grid gap-3">
                       {p.issues.map((i) => (
-                        <li key={i.id} className="grid gap-2 rounded-xl border border-line p-4">
+                        <li key={i.id} className="grid gap-2 border-b border-line pb-3">
                           <p className="text-sm font-semibold">{i.title}</p>
                           <p className="text-[13px] text-muted">{i.detail}</p>
                           {(i.fixable || i.ignorable) && (
@@ -265,7 +266,7 @@ export function SettingsSheet(p: {
                         </li>
                       ))}
                       {fixed.map((app) => (
-                        <li key={app} className="flex items-center gap-2 rounded-xl bg-sunken px-4 py-3 text-[13px]">
+                        <li key={app} className="flex items-center gap-2 py-2 text-[13px]">
                           <Check size={15} className="text-[var(--acc-lime)]" />
                           {app} now follows Rota. Reload its window to pick it up.
                         </li>
@@ -280,7 +281,8 @@ export function SettingsSheet(p: {
                       Your current login is added as is. Others sign in fresh, so their folder keeps working on its own.
                     </p>
                     {p.importable.map((i) => (
-                      <div key={i.path} className="flex items-center gap-3 rounded-xl bg-sunken px-3 py-2.5">
+                      <div key={i.path} className="flex items-center gap-3 border-b border-line pb-3">
+                        <ProviderLogo tool={i.tool} />
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-sm font-semibold">{s?.hideDetails ? HIDDEN : i.email}</span>
                           <span className="block truncate text-xs text-muted">
@@ -344,7 +346,7 @@ function FolderRow({ folder: f, hidden, onTrash, onError }: {
         : "No Claude login in it, and nothing uses it."
       : "Its account isn't in Rota yet. Add it first so its login isn't lost.";
   return (
-    <div className="grid gap-2 rounded-xl bg-sunken px-3 py-2.5">
+    <div className="grid gap-2 border-b border-line pb-3">
       <div className="flex items-center gap-3">
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-semibold" title={f.path}>{f.path.split(/[\\/]/).pop()}</span>
@@ -388,7 +390,7 @@ function FolderRow({ folder: f, hidden, onTrash, onError }: {
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <section className="mt-5 grid gap-3">
-      <h3 className="text-[13px] font-semibold text-muted">{title}</h3>
+      <h3 className="text-[15px] font-bold">{title}</h3>
       {children}
     </section>
   );
@@ -396,7 +398,7 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 
 function Row({ label, hint, children }: { label: string; hint?: React.ReactNode; children: React.ReactNode }) {
   return (
-    <div className="flex items-center gap-3 rounded-xl border border-line px-4 py-3">
+    <div className="flex items-center gap-3 border-b border-line pb-3 last:border-0">
       <div className="min-w-0 flex-1">
         <p className="text-sm font-semibold">{label}</p>
         {hint && <div className="mt-0.5 text-[13px] text-muted">{hint}</div>}

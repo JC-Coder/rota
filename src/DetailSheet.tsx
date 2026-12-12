@@ -2,9 +2,10 @@ import { useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { AnimatePresence, motion } from "motion/react";
 import { Check, Copy, RefreshCw, X } from "lucide-react";
+import { ProviderLogo } from "./Providers";
 import { TOOL_TEXT } from "./tools";
 import { TOOL_LABEL, type Account, type UsageLimit } from "./types";
-import { Actions, Avatar, Button, HealthLine, Meter, type ActionHandlers } from "./components";
+import { Actions, Avatar, Button, HealthLine, InUse, Meter, type ActionHandlers } from "./components";
 import { dateText, groupLabel, loginHealth, noMeterText, updatedText } from "./format";
 
 /** Everything about one account: full usage, identity, login and actions. */
@@ -27,10 +28,10 @@ export function DetailSheet({ account, onClose, h, onSwitch, onRefresh, busy }: 
             <Dialog.Content asChild forceMount>
               <motion.div
                 data-color={account.color}
-                className="fixed inset-y-0 right-0 flex w-full max-w-[420px] flex-col overflow-y-auto border-l border-line bg-surface shadow-[-8px_0_40px_rgba(15,23,35,0.18)] focus:outline-none"
-                initial={{ x: 60, opacity: 0 }}
-                animate={{ x: 0, opacity: 1 }}
-                exit={{ x: 60, opacity: 0 }}
+                className="sheet"
+                initial={{ y: 40, opacity: 0 }}
+                animate={{ y: 0, opacity: 1 }}
+                exit={{ y: 40, opacity: 0 }}
                 transition={{ type: "spring", stiffness: 380, damping: 36 }}
               >
                 <Body account={account} h={h} onSwitch={onSwitch} onRefresh={onRefresh} busy={busy} />
@@ -54,18 +55,16 @@ function Body({ account: a, h, onSwitch, onRefresh, busy }: {
   const health = loginHealth(a);
   const usage = a.lastUsage;
   const groups = groupBy(usage?.limits ?? []);
-  // "Session / This session" says the same thing twice; headings only help when a group has several limits.
   const extraUsage = usage ? TOOL_TEXT[a.tool].extraUsage(usage.extraUsageEnabled) : null;
-  const showGroups = groups.some(([, limits]) => limits.length > 1);
 
   return (
     <>
-      <header className="flex items-center gap-3 border-b border-line p-5">
-        <Avatar account={a} size={44} />
+      <header className="sticky top-0 z-10 mx-5 flex items-center gap-3 border-b border-line bg-surface py-4">
+        <Avatar account={a} size={36} />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <Dialog.Title className="truncate text-lg font-bold tracking-tight">{a.name}</Dialog.Title>
-            {a.isLive && <span className="shrink-0 whitespace-nowrap rounded-full bg-acc-soft px-2 py-0.5 text-[11px] font-semibold text-acc">In use</span>}
+            <Dialog.Title className="truncate text-base font-bold">{a.name}</Dialog.Title>
+            {a.isLive && <InUse />}
           </div>
           <Dialog.Description className="truncate text-[13px] text-muted">{a.email}</Dialog.Description>
         </div>
@@ -74,7 +73,7 @@ function Body({ account: a, h, onSwitch, onRefresh, busy }: {
         </Dialog.Close>
       </header>
 
-      <div className="grid gap-7 p-5">
+      <div className="grid gap-5 p-5">
         {!a.isLive && health !== "expired" && (
           <Button variant="solid" className="h-10 justify-center" disabled={busy} onClick={() => onSwitch(a)}>
             Switch to {a.name}
@@ -83,7 +82,7 @@ function Body({ account: a, h, onSwitch, onRefresh, busy }: {
 
         <section className="grid gap-4">
           <div className="flex items-center justify-between gap-3">
-            <h3 className="text-[13px] font-semibold text-muted">Usage</h3>
+            <h3 className="flex items-center gap-2 text-sm font-bold"><ProviderLogo tool={a.tool} />{TOOL_LABEL[a.tool]}</h3>
             <button
               className="flex shrink-0 items-center gap-1.5 text-xs font-semibold text-muted hover:text-ink"
               onClick={async () => {
@@ -98,7 +97,8 @@ function Body({ account: a, h, onSwitch, onRefresh, busy }: {
           {groups.length > 0 ? (
             groups.map(([group, limits]) => (
               <div key={group} className="grid gap-3">
-                {showGroups && <p className="text-xs font-semibold text-muted">{groupLabel(group)}</p>}
+                {/* A single limit already names its window. */}
+                {limits.length > 1 && <p className="text-xs font-semibold text-muted">{groupLabel(group)}</p>}
                 {limits.map((l) => (
                   <Meter key={l.kind} limit={l} />
                 ))}
@@ -112,10 +112,9 @@ function Body({ account: a, h, onSwitch, onRefresh, busy }: {
           {extraUsage && <p className="text-xs text-muted">{extraUsage}</p>}
         </section>
 
-        <section className="grid gap-2">
-          <h3 className="text-[13px] font-semibold text-muted">Account</h3>
+        <section className="grid gap-3 border-t border-line pt-4">
+          <h3 className="text-sm font-bold">Account</h3>
           <dl className="grid gap-2 text-[13px]">
-            <Field label="Tool" value={TOOL_LABEL[a.tool]} />
             <Field label="Email" value={a.email} />
             {a.orgName && <Field label={TOOL_TEXT[a.tool].orgLabel} value={a.orgName} />}
             {a.plan && <Field label="Plan" value={a.plan} />}
@@ -123,8 +122,8 @@ function Body({ account: a, h, onSwitch, onRefresh, busy }: {
           </dl>
         </section>
 
-        <section className="grid gap-2">
-          <h3 className="text-[13px] font-semibold text-muted">Login</h3>
+        <section className="grid gap-3 border-t border-line pt-4">
+          <h3 className="text-sm font-bold">Login</h3>
           <HealthLine account={a} />
           <p className="text-xs text-muted">
             Added to Rota {dateText(a.addedAt)}
@@ -132,8 +131,8 @@ function Body({ account: a, h, onSwitch, onRefresh, busy }: {
           </p>
         </section>
 
-        <section className="grid gap-2">
-          <h3 className="text-[13px] font-semibold text-muted">Manage</h3>
+        <section className="grid gap-3 border-t border-line pt-4">
+          <h3 className="text-sm font-bold">Manage</h3>
           <Actions key={a.id} account={a} h={h} />
         </section>
       </div>
@@ -145,7 +144,7 @@ function Field({ label, value, copy }: { label: string; value: string; copy?: bo
   const [copied, setCopied] = useState(false);
   return (
     <div className="flex items-center gap-3">
-      <dt className="w-28 shrink-0 text-muted">{label}</dt>
+      <dt className="w-24 shrink-0 text-muted">{label}</dt>
       <dd className="min-w-0 flex-1 truncate font-medium" title={value}>{value}</dd>
       {copy && (
         <button

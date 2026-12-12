@@ -17,9 +17,9 @@
 </p>
 
 <p align="center">
-  <img src="docs/app.png" width="380" alt="Rota's main window with a section for each tool, each showing the account in use with its usage meters and other accounts ready to switch to">
+  <img src="docs/app.png" width="380" alt="Rota showing Claude Code usage and saved accounts below the provider switcher">
   &nbsp;&nbsp;
-  <img src="docs/panel.png" width="300" alt="Rota's menu bar panel with accounts for each tool, usage meters and one-click switch buttons">
+  <img src="docs/panel.png" width="300" alt="Rota's menu bar panel showing Codex usage and a second account ready to switch to">
 </p>
 
 ## Why
@@ -36,8 +36,8 @@ Rota takes the other route. Every app keeps using the default folder (`~/.claude
 
 ## What it does
 
-- **Claude Code, Grok Build and Codex, side by side.** Accounts for all three tools live in one menu, each tool with its own account in use.
-- **One-click switching** from the menu bar, the main window, or a global shortcut. Press `1`–`9` to pick an account, and Undo if you picked the wrong one.
+- **One provider at a time.** Select the Claude Code, Codex or Grok Build logo to see its accounts and usage. Rota remembers your selection across windows. Browsing providers leaves each login in place.
+- **One-click switching** from the menu bar, the main window, or a global shortcut. Press `1`–`9` to pick an account from the visible provider, and Undo if you picked the wrong one.
 - **Usage at a glance.** Claude Code's 5-hour and weekly limits, Grok Build's weekly or monthly allowance, and Codex's 5-hour and weekly windows (Plus and Pro) or single monthly window (Go) for every account, with reset countdowns, so you can see who has room before you stall.
 - **Heads-up before you hit a wall.** Notifications when the account in use nears a limit (80% by default), naming the idle account with the most room, plus warnings 5 days and 1 day before a login needs a fresh sign-in.
 - **Knows what didn't follow.** Rota lists running sessions that started on the old account and which app they're in, so you know what to restart.
@@ -124,7 +124,9 @@ The packages land in `target/release/bundle/appimage`, `target/release/bundle/de
 
 Rota lives in the menu bar (the system tray on Windows and Linux). Click the icon for a compact panel with your meters and switch buttons; right-click for a plain menu. On Linux, clicking the icon opens the menu. Closing the main window keeps Rota running.
 
-In Settings (the gear button), it's worth doing three things once:
+Choose **Add account** in the main window to pick a provider. The **+** in the panel opens the selected provider directly. If Rota detects an unsaved login, choose **Save current login** to keep it without signing in again.
+
+In **Settings**, it's worth doing three things once:
 
 - Turn on **Start Rota when you log in**, so renewed logins are always saved.
 - Press **Send a test notification**, so your OS asks to allow Rota's notifications.

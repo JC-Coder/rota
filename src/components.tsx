@@ -1,56 +1,40 @@
 import { useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ChevronDown, ChevronRight, KeyRound, Pencil, RefreshCw, Trash2 } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, KeyRound, Pencil, RefreshCw, Trash2 } from "lucide-react";
 import type { Account, AccountColor, UsageLimit } from "./types";
 import { COLORS } from "./types";
 import { limitLabel, loginHealth, loginText, mainLimits, noMeterText, resetText } from "./format";
 
-const CELLS = 20;
-
-/** A rota-sheet style meter: 20 cells, 5% each. */
 export function Meter({ limit, size = "lg", animateKey }: { limit: UsageLimit; size?: "lg" | "sm"; animateKey?: string }) {
-  const filled = Math.min(CELLS, Math.round(limit.percent / (100 / CELLS)));
-  const hot = limit.percent >= 90;
-  const cells = size === "lg" ? CELLS : 10;
-  const shown = size === "lg" ? filled : Math.round(filled / 2);
+  const label = limitLabel(limit);
+  const percent = Math.round(limit.percent);
   return (
-    <div className={size === "lg" ? "grid gap-1.5" : "grid"}>
+    <div className="grid gap-1.5">
       {size === "lg" && (
-        <div className="flex items-baseline justify-between gap-3">
-          <span className="text-[13px] text-muted">{limitLabel(limit)}</span>
-          <span className={`text-[13px] font-semibold ${hot ? "text-alert" : "text-ink"}`}>
-            {Math.round(limit.percent)}% used
-          </span>
+        <div className="flex justify-between gap-3 text-[13px]">
+          <span>{label}</span>
+          <span className={percent >= 90 ? "text-alert" : undefined}>{percent}% used</span>
         </div>
       )}
-      <div
-        className={`flex ${size === "lg" ? "gap-[3px]" : "gap-[2px]"}`}
-        role="meter"
-        aria-label={limitLabel(limit)}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={Math.round(limit.percent)}
-      >
-        {Array.from({ length: cells }, (_, i) => (
-          <motion.span
-            key={`${animateKey}-${i}`}
-            className={`block flex-1 rounded-[2px] ${size === "lg" ? "h-3" : "h-1.5"} ${i < shown ? "bg-acc" : "bg-cell"}`}
-            initial={animateKey && i < shown ? { opacity: 0.15, scaleY: 0.4 } : false}
-            animate={{ opacity: 1, scaleY: 1 }}
-            transition={{ delay: i * 0.018, duration: 0.18, ease: "easeOut" }}
-          />
-        ))}
+      <div role="meter" aria-label={label} aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}
+        title={`${label}: ${percent}% used`} className={size === "lg" ? "h-1.5 overflow-hidden" : "h-1 overflow-hidden bg-cell"}>
+        <motion.div key={animateKey} className="h-full origin-left bg-acc" style={{ width: `${limit.percent}%` }}
+          initial={animateKey ? { scaleX: 0 } : false} animate={{ scaleX: 1 }} transition={{ duration: 0.25 }} />
       </div>
-      {size === "lg" && <span className="text-xs text-muted">{resetText(limit.resetsAt)}</span>}
+      {size === "lg" && limit.resetsAt && <span className="text-xs text-muted first-letter:uppercase">{resetText(limit.resetsAt)}</span>}
     </div>
   );
+}
+
+export function InUse() {
+  return <span className="flex shrink-0 items-center gap-1 text-xs text-active"><Check size={13} />In use</span>;
 }
 
 export function Avatar({ account, size = 36 }: { account: Account; size?: number }) {
   return (
     <span
       data-color={account.color}
-      className="grid shrink-0 place-items-center rounded-full bg-acc font-bold text-white"
+      className="grid shrink-0 place-items-center rounded-full bg-acc-soft font-bold text-acc"
       style={{ width: size, height: size, fontSize: size * 0.42 }}
       aria-hidden
     >
@@ -118,17 +102,12 @@ export function Actions({ account, h }: { account: Account; h: ActionHandlers })
     );
   }
   return (
-    <div className="flex flex-wrap gap-2">
+    <div className="grid gap-1">
       <Button onClick={() => h.onRelink(account)} icon={<KeyRound size={14} />}>Sign in again</Button>
       <Button onClick={() => setEditing(true)} icon={<Pencil size={14} />}>Rename</Button>
-      <Button onClick={() => setConfirmRemove(true)} icon={<Trash2 size={14} />}>Remove</Button>
+      <Button className="text-alert" onClick={() => setConfirmRemove(true)} icon={<Trash2 size={14} />}>Remove</Button>
     </div>
   );
-}
-
-/** A small label above one tool's accounts when Rota holds accounts for more than one tool. */
-export function ToolHeading({ children }: { children: React.ReactNode }) {
-  return <h2 className="mb-2 px-1 text-[13px] font-bold tracking-tight">{children}</h2>;
 }
 
 /** The account its tool is using right now. */
@@ -148,25 +127,19 @@ export function OnShift({ account, onOpen, onRefresh, refreshing, switchedAt, co
       layout
       layoutId={account.id}
       data-color={account.color}
-      className="relative overflow-hidden rounded-2xl border border-line bg-surface"
+      className="min-w-0"
       transition={{ type: "spring", stiffness: 420, damping: 38 }}
       aria-label={`${account.name}, in use`}
     >
-      <div className="absolute inset-y-0 left-0 w-1 bg-acc" />
-      <div className="p-5 pl-6">
+      <div className="py-5">
         <header className="flex items-center gap-3">
           <button className="flex min-w-0 flex-1 items-center gap-3 text-left" onClick={onOpen} title="Details">
-          <Avatar account={account} size={40} />
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
-              <h2 className="truncate text-lg font-bold tracking-tight">{account.name}</h2>
-              <span className="shrink-0 whitespace-nowrap rounded-full bg-acc-soft px-2 py-0.5 text-[11px] font-semibold text-acc">In use</span>
-            </div>
-            <p className="truncate text-[13px] text-muted">
-              {account.email}
-              {account.plan ? `, ${account.plan}` : ""}
-            </p>
-          </div>
+            <Avatar account={account} size={38} />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-base font-bold">{account.name}</span>
+              <span className="block truncate text-[13px] text-muted">{account.email}</span>
+            </span>
+            <InUse />
           </button>
           {collapsed && limits.length > 0 && (
             <span className="grid w-20 shrink-0 gap-1" aria-label="Usage">
@@ -223,7 +196,10 @@ export function OnShift({ account, onOpen, onRefresh, refreshing, switchedAt, co
                 )}
 
                 <div className="flex items-center justify-between gap-3">
-                  <HealthLine account={account} />
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+                    {account.plan && <span className="truncate text-xs text-muted">{account.plan}</span>}
+                    <HealthLine account={account} />
+                  </div>
                   <button className="flex shrink-0 items-center gap-0.5 text-xs font-semibold text-muted hover:text-ink" onClick={onOpen}>
                     Details
                     <ChevronRight size={14} />
@@ -254,18 +230,18 @@ export function BenchRow({ account, index, h, onSwitch, onOpen, busy }: {
       layout
       layoutId={account.id}
       data-color={account.color}
-      className="rounded-xl border border-transparent bg-surface/60 hover:border-line"
+      className="border-b border-line last:border-0"
       transition={{ type: "spring", stiffness: 420, damping: 38 }}
     >
-      <div className="flex items-center gap-3 px-3 py-2.5">
+      <div className="flex items-center gap-3 py-3">
         <button className="flex min-w-0 flex-1 items-center gap-3 text-left" onClick={onOpen} title="Details">
-          <Avatar account={account} size={30} />
+          <Avatar account={account} size={34} />
           <span className="min-w-0 flex-1">
             <span className="block truncate text-sm font-semibold">{account.name}</span>
             <span className="block truncate text-xs text-muted">{account.email}</span>
           </span>
           {health === "good" ? (
-            <span className="grid w-24 shrink-0 gap-1.5" aria-label="Usage">
+            <span className="grid w-14 shrink-0 gap-1 sm:w-20" aria-label="Usage">
               {session && <Meter limit={session} size="sm" />}
               {week && <Meter limit={week} size="sm" />}
             </span>
@@ -278,7 +254,7 @@ export function BenchRow({ account, index, h, onSwitch, onOpen, busy }: {
         {health === "expired" ? (
           <Button onClick={() => h.onRelink(account)}>Sign in</Button>
         ) : (
-          <Button onClick={onSwitch} disabled={busy} variant="outline" title={index < 9 ? `Switch (${index + 1})` : "Switch"}>
+          <Button onClick={onSwitch} disabled={busy} title={index < 9 ? `Switch (${index + 1})` : "Switch"}>
             Switch
           </Button>
         )}
@@ -289,7 +265,7 @@ export function BenchRow({ account, index, h, onSwitch, onOpen, busy }: {
 
 export function ColorPicker({ value, onChange }: { value: AccountColor; onChange(c: AccountColor): void }) {
   return (
-    <div className="flex gap-2" role="radiogroup" aria-label="Colour">
+    <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Colour">
       {COLORS.map((c) => (
         <button
           key={c}
@@ -311,8 +287,8 @@ export function Button({ variant = "ghost", icon, children, className = "", ...r
   icon?: React.ReactNode;
 }) {
   const styles = {
-    ghost: "bg-sunken text-ink hover:bg-line",
-    outline: "border border-line bg-surface text-ink hover:border-acc hover:text-acc",
+    ghost: "text-ink hover:bg-sunken",
+    outline: "border border-line text-ink hover:bg-sunken",
     solid: "bg-ink text-paper hover:opacity-90",
     danger: "bg-alert text-white hover:opacity-90",
   }[variant];

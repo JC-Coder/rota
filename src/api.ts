@@ -10,6 +10,9 @@ export interface RotaApi {
   update(id: string, name?: string, color?: AccountColor): Promise<Account>;
   remove(id: string): Promise<void>;
   refreshUsage(id: string): Promise<void>;
+  /** Spends one of a Codex account's banked resets and resolves with what happened.
+   * It can't be undone, so only call it after the person confirms. */
+  useReset(id: string): Promise<string>;
   findImportable(): Promise<Importable[]>;
   /** Apps that won't follow a switch (pinned to one account's folder). */
   setupChecks(): Promise<SetupIssue[]>;
@@ -76,6 +79,7 @@ async function tauriApi(): Promise<RotaApi> {
     update: (id, name, color) => invoke("update_account", { id, name, color }),
     remove: (id) => invoke("remove_account", { id }),
     refreshUsage: (id) => invoke("refresh_usage", { id }),
+    useReset: (id) => invoke("use_reset", { id }),
     findImportable: () => invoke("find_importable"),
     setupChecks: () => invoke("setup_checks"),
     fixSetup: (id) => invoke("fix_setup", { id }),

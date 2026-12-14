@@ -43,7 +43,7 @@ let accounts: Account[] = [
     id: "x1", tool: "codex", name: "Codex work", color: "lime", accountUuid: "5c1d8e93-2a47-4b60-9f3e-71d0a8b4c256", email: "sam@northwind.dev",
     orgName: "Northwind", plan: "Plus", loginExpiresAt: now + 6 * H, refreshExpiresAt: now + 8 * D,
     addedAt: now - 2 * D, isLive: true,
-    lastUsage: { extraUsageEnabled: false, fetchedAt: now, limits: [
+    lastUsage: { extraUsageEnabled: false, fetchedAt: now, resetCredits: { available: 2, expires: [iso(now + 6 * D), iso(now + 20 * D)] }, limits: [
       { kind: "codex_5h", group: "session", percent: 58, resetsAt: iso(now + 3.1 * H) },
       { kind: "codex_weekly", group: "weekly", percent: 24, resetsAt: iso(now + 5.2 * D) },
     ] },
@@ -156,6 +156,17 @@ export const mockApi: RotaApi = {
   async refreshUsage() {
     await wait(400);
     notify();
+  },
+  async useReset(id) {
+    await wait(600);
+    const u = accounts.find((a) => a.id === id)?.lastUsage;
+    const r = u?.resetCredits;
+    if (!u || !r || r.available <= 0) return "No resets left";
+    const left = r.available - 1;
+    u.resetCredits = left > 0 ? { available: left, expires: r.expires.slice(1) } : null;
+    u.limits = u.limits.map((l) => ({ ...l, percent: 0 }));
+    notify();
+    return "Limits back to 100%";
   },
   async findImportable() {
     return [

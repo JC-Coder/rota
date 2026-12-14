@@ -22,6 +22,20 @@ pub struct Usage {
     pub limits: Vec<UsageLimit>,
     pub extra_usage_enabled: bool,
     pub fetched_at: i64,
+    /// Codex's banked resets. Missing in accounts saved before Rota showed them.
+    #[serde(default)]
+    pub reset_credits: Option<ResetCredits>,
+}
+
+/// Resets the account has banked. Each one puts the limits back to 100% once.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ResetCredits {
+    pub available: u32,
+    /// When each available reset runs out, ISO 8601, soonest first. Empty when the list
+    /// couldn't be read.
+    #[serde(default)]
+    pub expires: Vec<String>,
 }
 
 impl Usage {
@@ -70,7 +84,7 @@ impl Usage {
             .and_then(Value::as_bool)
             .unwrap_or(false);
 
-        Self { limits, extra_usage_enabled, fetched_at }
+        Self { limits, extra_usage_enabled, fetched_at, reset_credits: None }
     }
 }
 
@@ -93,5 +107,16 @@ mod tests {
         let v = json!({"five_hour":{"utilization":40.0,"resets_at":"x"},"seven_day":{"utilization":3.0},"seven_day_opus":null});
         let u = Usage::from_api(&v, 0);
         assert_eq!(u.limits.iter().map(|l| l.kind.as_str()).collect::<Vec<_>>(), ["session", "weekly_all"]);
+    }
+
+    #[test]
+    fn usage_saved_before_reset_credits_still_loads() {
+        let old = json!({"limits": [{"kind": "codex_5h", "group": "session", "percent": 5.0, "severity": null, "resetsAt": null}],
+            "extraUsageEnabled": false, "fetchedAt": 7});
+        let u: Usage = serde_json::from_value(old).unwrap();
+        assert_eq!((u.fetched_at, u.reset_credits), (7, None));
+        let with = json!({"limits": [], "extraUsageEnabled": false, "fetchedAt": 1, "resetCredits": {"available": 2}});
+        let u: Usage = serde_json::from_value(with).unwrap();
+        assert_eq!(u.reset_credits, Some(ResetCredits { available: 2, expires: vec![] }));
     }
 }

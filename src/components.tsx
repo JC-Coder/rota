@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { Check, ChevronDown, ChevronRight, KeyRound, Pencil, RefreshCw, Trash2 } from "lucide-react";
 import type { Account, AccountColor, UsageLimit } from "./types";
 import { COLORS } from "./types";
-import { limitLabel, loginHealth, loginText, mainLimits, noMeterText, resetText } from "./format";
+import { limitLabel, loginHealth, loginText, mainLimits, noMeterText, resetText, resetsText } from "./format";
 
 export function Meter({ limit, size = "lg", animateKey }: { limit: UsageLimit; size?: "lg" | "sm"; animateKey?: string }) {
   const label = limitLabel(limit);
@@ -122,6 +122,7 @@ export function OnShift({ account, onOpen, onRefresh, refreshing, switchedAt, co
 }) {
   const main = mainLimits(account);
   const limits = main.length > 0 ? main : (account.lastUsage?.limits ?? []);
+  const resets = resetsText(account.lastUsage);
   return (
     <motion.section
       layout
@@ -199,6 +200,7 @@ export function OnShift({ account, onOpen, onRefresh, refreshing, switchedAt, co
                   <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
                     {account.plan && <span className="truncate text-xs text-muted">{account.plan}</span>}
                     <HealthLine account={account} />
+                    {resets && <span className="text-xs text-muted">{resets}</span>}
                   </div>
                   <button className="flex shrink-0 items-center gap-0.5 text-xs font-semibold text-muted hover:text-ink" onClick={onOpen}>
                     Details

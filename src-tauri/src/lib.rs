@@ -229,6 +229,14 @@ async fn refresh_usage(app: AppHandle, state: State<'_, AppState>, id: String) -
     r
 }
 
+/// Spends one of a Codex account's banked resets. The UI asks first: it can't be undone.
+#[tauri::command]
+async fn use_reset(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<String, String> {
+    let r = state.core.codex_use_reset(&id).await.map(|r| r.message().to_string()).map_err(err);
+    changed(&app);
+    r
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Importable {
@@ -1092,6 +1100,7 @@ pub fn run() {
             update_account,
             remove_account,
             refresh_usage,
+            use_reset,
             find_importable,
             import_current,
             setup_checks,

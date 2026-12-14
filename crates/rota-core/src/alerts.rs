@@ -256,6 +256,7 @@ mod tests {
                         .collect(),
                     extra_usage_enabled: false,
                     fetched_at: NOW - MINUTE,
+                    reset_credits: None,
                 }),
                 added_at: 0,
             },

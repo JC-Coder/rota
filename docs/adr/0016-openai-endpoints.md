@@ -4,6 +4,8 @@ Status: Accepted · 2026-12-10
 
 Amends [0010](0010-network-vendor-endpoints-only.md). Everything else in 0010 still holds.
 
+Amended by [0019](0019-codex-banked-resets.md): the two banked-reset addresses.
+
 ## Context
 
 Codex support ([0015](0015-codex.md)) needs two connections that 0010 doesn't allow:

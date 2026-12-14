@@ -548,6 +548,15 @@ export default function App() {
           await api.refreshUsage(a.id).catch((e) => showToast({ text: errorText(e), tone: "alert" }));
           await reload(api);
         }}
+        onUseReset={async (a) => {
+          if (!api) return;
+          try {
+            showToast({ text: await api.useReset(a.id) });
+          } catch (e) {
+            showToast({ text: errorText(e), tone: "alert" });
+          }
+          await reload(api);
+        }}
       />
 
       <SettingsSheet

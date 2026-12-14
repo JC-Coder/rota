@@ -5,7 +5,7 @@ import type { Account, Settings, Stale, Tool } from "./types";
 import { Providers, useProviders, ProviderLogo } from "./Providers";
 import { TOOLS, TOOL_LABEL } from "./types";
 import { Avatar, Button, InUse, Meter } from "./components";
-import { betterAccount, hideAccount, loginHealth, mainLimits, noMeterText, peak, resetText, staleText, updatedText } from "./format";
+import { betterAccount, hideAccount, loginHealth, mainLimits, noMeterText, peak, resetText, resetsText, staleText, updatedText } from "./format";
 
 const DAY = 86_400_000;
 
@@ -221,6 +221,7 @@ export default function Panel() {
 function LiveBlock({ account, onOpen }: { account: Account; onOpen(): void }) {
   const main = mainLimits(account);
   const limits = main.length > 0 ? main : (account.lastUsage?.limits ?? []).slice(0, 2);
+  const resets = resetsText(account.lastUsage);
   return (
     <section data-color={account.color} className="grid gap-4 px-4 pb-4 pt-5">
       <button className="flex min-w-0 items-center gap-2.5 text-left" onClick={onOpen} title="Details">
@@ -240,6 +241,7 @@ function LiveBlock({ account, onOpen }: { account: Account; onOpen(): void }) {
           {noMeterText(account)}
         </p>
       )}
+      {resets && <p className="text-xs text-muted">{resets}</p>}
     </section>
   );
 }

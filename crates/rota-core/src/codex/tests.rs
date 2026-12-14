@@ -8,6 +8,7 @@ use super::api::{CodexApi, CodexToken, RefreshRequest};
 use super::live::{self, CodexPaths, Login, test_jwt};
 use super::rota::renewal_in_flight;
 use super::signin::CodexSignIn;
+use super::usage::ResetResult;
 use crate::grok::tests::FakeGrokApi;
 use crate::login::now_ms;
 use crate::sessions::Session;
@@ -32,6 +33,15 @@ pub(crate) struct FakeCodexApi {
     vault_at_usage: Mutex<Vec<Option<String>>>,
     watch: Mutex<Option<(Arc<MemoryVault>, String)>>,
     reject_refresh: Mutex<bool>,
+    /// Replaces the usual usage reply.
+    usage_reply: Mutex<Option<Value>>,
+    /// The reset list's reply. `None` makes the call fail.
+    reset_list: Mutex<Option<Value>>,
+    reset_list_calls: Mutex<usize>,
+    /// (access token, account id, redeem request id) for each reset used.
+    use_resets: Mutex<Vec<(String, String, String)>>,
+    /// The reply to using a reset. `None` makes the call fail.
+    use_reset_reply: Mutex<Option<Value>>,
 }
 
 impl CodexApi for FakeCodexApi {
@@ -52,8 +62,21 @@ impl CodexApi for FakeCodexApi {
         if let Some((vault, id)) = self.watch.lock().unwrap().as_ref() {
             self.vault_at_usage.lock().unwrap().push(vault.get(id).unwrap());
         }
+        if let Some(v) = self.usage_reply.lock().unwrap().clone() {
+            return Ok(v);
+        }
         Ok(json!({"plan_type": "plus", "rate_limit": {"primary_window":
             {"used_percent": 40, "limit_window_seconds": 18000, "reset_after_seconds": 60, "reset_at": FAR}}}))
+    }
+
+    async fn reset_credits(&self, _access_token: &str, _account_id: &str) -> crate::Result<Value> {
+        *self.reset_list_calls.lock().unwrap() += 1;
+        self.reset_list.lock().unwrap().clone().ok_or_else(|| Error::CodexApi("503 Service Unavailable".into()))
+    }
+
+    async fn use_reset(&self, access_token: &str, account_id: &str, redeem_request_id: &str) -> crate::Result<Value> {
+        self.use_resets.lock().unwrap().push((access_token.into(), account_id.into(), redeem_request_id.into()));
+        self.use_reset_reply.lock().unwrap().clone().ok_or_else(|| Error::CodexApi("502 Bad Gateway".into()))
     }
 }
 
@@ -885,4 +908,160 @@ async fn a_saved_login_without_a_refresh_token_needs_a_new_sign_in() {
     assert!(matches!(err, Error::Unauthorized), "{err:?}");
     assert!(e.rota.store().load().unwrap().get(&a.id).unwrap().refresh_expires_at.is_some());
     assert!(e.api().refreshes.lock().unwrap().is_empty());
+}
+
+fn with_resets(e: &Env, available: i64) {
+    *e.api().usage_reply.lock().unwrap() = Some(json!({"plan_type": "plus",
+        "rate_limit": {"primary_window": {"used_percent": 100, "limit_window_seconds": 18000, "reset_at": FAR}},
+        "rate_limit_reset_credits": {"available_count": available}}));
+}
+
+#[tokio::test]
+async fn banked_resets_show_with_their_expiry_dates() {
+    let e = env();
+    let a = e.rota.add_codex_from_sign_in("Work", "teal", sign_in("A", "a")).await.unwrap();
+    with_resets(&e, 2);
+    *e.api().reset_list.lock().unwrap() = Some(json!({"available_count": 2, "credits": [
+        {"id": "1", "reset_type": "codex_rate_limits", "status": "available", "granted_at": "x", "expires_at": "2027-02-01T00:00:00Z"},
+        {"id": "2", "reset_type": "codex_rate_limits", "status": "redeemed", "granted_at": "x", "expires_at": "2026-12-01T00:00:00Z"},
+        {"id": "3", "reset_type": "codex_rate_limits", "status": "available", "granted_at": "x", "expires_at": "2027-01-01T00:00:00Z"}]}));
+
+    let usage = e.rota.usage(&a.id).await.unwrap();
+
+    let resets = usage.reset_credits.unwrap();
+    assert_eq!(resets.available, 2);
+    assert_eq!(resets.expires, ["2027-01-01T00:00:00Z", "2027-02-01T00:00:00Z"]);
+    let saved = e.rota.store().load().unwrap().get(&a.id).unwrap().last_usage.clone().unwrap();
+    assert_eq!(saved.reset_credits.unwrap().expires.len(), 2);
+}
+
+#[tokio::test]
+async fn a_failed_reset_list_keeps_the_count_and_the_usage() {
+    let e = env();
+    let a = e.rota.add_codex_from_sign_in("Work", "teal", sign_in("A", "a")).await.unwrap();
+    with_resets(&e, 3);
+
+    let usage = e.rota.usage(&a.id).await.unwrap();
+
+    assert_eq!(usage.limits[0].percent, 100.0);
+    let resets = usage.reset_credits.unwrap();
+    assert_eq!((resets.available, resets.expires.len()), (3, 0));
+    assert_eq!(*e.api().reset_list_calls.lock().unwrap(), 1);
+}
+
+#[tokio::test]
+async fn no_banked_resets_means_no_list_call() {
+    let e = env();
+    let a = e.rota.add_codex_from_sign_in("Work", "teal", sign_in("A", "a")).await.unwrap();
+
+    assert_eq!(e.rota.usage(&a.id).await.unwrap().reset_credits, None);
+    with_resets(&e, 0);
+    assert_eq!(e.rota.usage(&a.id).await.unwrap().reset_credits, None);
+    assert_eq!(*e.api().reset_list_calls.lock().unwrap(), 0);
+}
+
+#[tokio::test]
+async fn each_use_sends_one_request_with_a_fresh_id_then_checks_usage() {
+    let e = env();
+    let a = e.rota.add_codex_from_sign_in("Work", "teal", sign_in("A", "a")).await.unwrap();
+    e.rota.switch(&a.id).await.unwrap();
+    let live_token = live::access_token(&login("A", "a")).unwrap().to_string();
+    *e.api().use_reset_reply.lock().unwrap() = Some(json!({"code": "reset", "windows_reset": 2}));
+
+    assert_eq!(e.rota.codex_use_reset(&a.id).await.unwrap(), ResetResult::Reset);
+    assert_eq!(e.api().use_resets.lock().unwrap().len(), 1);
+    assert_eq!(e.api().usage_calls.lock().unwrap().len(), 1);
+    assert_eq!(e.rota.codex_use_reset(&a.id).await.unwrap(), ResetResult::Reset);
+
+    let calls = e.api().use_resets.lock().unwrap().clone();
+    assert_eq!(calls.len(), 2);
+    for (token, account, request_id) in &calls {
+        assert_eq!((token.as_str(), account.as_str()), (live_token.as_str(), "A"));
+        assert_eq!(uuid::Uuid::parse_str(request_id).unwrap().get_version_num(), 4);
+    }
+    assert_ne!(calls[0].2, calls[1].2);
+    assert_eq!(e.api().usage_calls.lock().unwrap().len(), 2);
+    assert!(e.api().refreshes.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn each_reset_reply_maps_to_its_result() {
+    let e = env();
+    let a = e.rota.add_codex_from_sign_in("Work", "teal", sign_in("A", "a")).await.unwrap();
+    for (code, want) in [
+        ("reset", ResetResult::Reset),
+        ("nothing_to_reset", ResetResult::NothingToReset),
+        ("no_credit", ResetResult::NoCredit),
+        ("already_redeemed", ResetResult::AlreadyRedeemed),
+    ] {
+        *e.api().use_reset_reply.lock().unwrap() = Some(json!({"code": code}));
+        assert_eq!(e.rota.codex_use_reset(&a.id).await.unwrap(), want, "{code}");
+    }
+    *e.api().use_reset_reply.lock().unwrap() = Some(json!({"code": "brand_new"}));
+    let err = e.rota.codex_use_reset(&a.id).await.unwrap_err();
+    assert!(err.to_string().contains("Check the meters"), "{err}");
+    assert_eq!(e.api().use_resets.lock().unwrap().len(), 5);
+}
+
+#[tokio::test]
+async fn a_failed_reset_request_still_rechecks_usage_and_is_not_retried() {
+    let e = env();
+    let a = e.rota.add_codex_from_sign_in("Work", "teal", sign_in("A", "a")).await.unwrap();
+
+    let err = e.rota.codex_use_reset(&a.id).await.unwrap_err();
+
+    assert!(matches!(err, Error::CodexApi(_)), "{err:?}");
+    assert_eq!(e.api().use_resets.lock().unwrap().len(), 1);
+    assert_eq!(e.api().usage_calls.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn using_a_reset_never_renews_the_live_login() {
+    let e = env();
+    let a = e.rota.add_codex_from_sign_in("Work", "teal", sign_in("A", "a")).await.unwrap();
+    e.rota.switch(&a.id).await.unwrap();
+    e.write_live(&login_at("A", "a", PAST, &fresh())).await;
+    *e.api().use_reset_reply.lock().unwrap() = Some(json!({"code": "reset"}));
+
+    let err = e.rota.codex_use_reset(&a.id).await.unwrap_err();
+
+    assert!(err.to_string().contains("waiting for Codex to renew this login"), "{err}");
+    assert!(e.api().refreshes.lock().unwrap().is_empty());
+    assert!(e.api().use_resets.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_idle_account_is_renewed_and_saved_before_its_reset_is_used() {
+    let e = env();
+    let a = e.rota.add_codex_from_sign_in("Work", "teal", CodexSignIn { login: login_at("A", "a", PAST, &fresh()) }).await.unwrap();
+    let b = e.rota.add_codex_from_sign_in("Home", "rose", sign_in("B", "b")).await.unwrap();
+    e.rota.switch(&b.id).await.unwrap();
+    *e.api().use_reset_reply.lock().unwrap() = Some(json!({"code": "reset"}));
+
+    assert_eq!(e.rota.codex_use_reset(&a.id).await.unwrap(), ResetResult::Reset);
+
+    assert_eq!(e.api().refreshes.lock().unwrap().len(), 1);
+    let calls = e.api().use_resets.lock().unwrap().clone();
+    assert_eq!((calls[0].0.clone(), calls[0].1.clone()), (fake_access("ref-a"), "A".to_string()));
+    assert!(e.vault.get(&a.id).unwrap().unwrap().contains("ref-a-2"));
+    assert_eq!(e.live_refresh(), "ref-b");
+}
+
+#[tokio::test]
+async fn an_idle_account_with_sessions_on_it_uses_no_reset() {
+    let e = env();
+    let a = e.rota.add_codex_from_sign_in("Work", "teal", CodexSignIn { login: login_at("A", "a", PAST, &fresh()) }).await.unwrap();
+    let b = e.rota.add_codex_from_sign_in("Home", "rose", sign_in("B", "b")).await.unwrap();
+    e.rota.switch(&b.id).await.unwrap();
+    let mut data = e.rota.store().load().unwrap();
+    data.switches = vec![Switch { at: 100, id: a.id.clone() }, Switch { at: 200, id: b.id.clone() }];
+    e.rota.store().save(&data).unwrap();
+    e.run_session(150, None);
+    *e.api().use_reset_reply.lock().unwrap() = Some(json!({"code": "reset"}));
+
+    let err = e.rota.codex_use_reset(&a.id).await.unwrap_err();
+
+    assert!(err.to_string().contains("sessions on this account"), "{err}");
+    assert!(e.api().refreshes.lock().unwrap().is_empty());
+    assert!(e.api().use_resets.lock().unwrap().is_empty());
 }

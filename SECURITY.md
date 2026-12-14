@@ -22,4 +22,4 @@ You'll get a reply within a few days. Once a fix is out, you'll be credited in t
 - On a Mac, logins go to the `security` tool on stdin, so they never appear in the process list.
 - Inside Grok Build's `auth.json`, Rota changes only the login and never your xAI API key.
 - Inside Codex's `auth.json`, Rota changes only the login (`tokens`, `last_refresh` and `agent_identity`) and never your `OPENAI_API_KEY`.
-- Rota talks only to Anthropic's, xAI's and OpenAI's own endpoints, to renew logins and read usage, and to GitHub to check for signed updates. It has no server and sends no analytics.
+- Rota talks only to Anthropic's, xAI's and OpenAI's own endpoints, to renew logins and read usage, and to GitHub to check for signed updates. For Codex it also reads your banked resets, and uses one only when you press Use reset and confirm. It has no server and sends no analytics.

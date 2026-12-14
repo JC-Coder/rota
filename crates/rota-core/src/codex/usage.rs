@@ -3,7 +3,7 @@
 use chrono::{DateTime, SecondsFormat};
 use serde_json::Value;
 
-use crate::usage::{Usage, UsageLimit};
+use crate::usage::{ResetCredits, Usage, UsageLimit};
 
 const FIVE_HOURS: i64 = 18_000;
 const WEEK: i64 = 604_800;
@@ -62,7 +62,61 @@ pub fn from_wham(v: &Value, fetched_at: i64) -> (Usage, Option<String>) {
         .iter()
         .filter_map(|k| limit(v.pointer(&format!("/rate_limit/{k}"))?, fetched_at))
         .collect();
-    (Usage { limits, extra_usage_enabled: false, fetched_at }, plan)
+    let reset_credits = v
+        .pointer("/rate_limit_reset_credits/available_count")
+        .and_then(Value::as_i64)
+        .filter(|n| *n > 0)
+        .map(|n| ResetCredits { available: u32::try_from(n).unwrap_or(u32::MAX), expires: vec![] });
+    (Usage { limits, extra_usage_enabled: false, fetched_at, reset_credits }, plan)
+}
+
+/// When each available reset in a `rate-limit-reset-credits` list runs out, soonest first.
+/// Credits in any other status, or without an expiry, are left out.
+pub fn reset_expiries(v: &Value) -> Vec<String> {
+    let mut out: Vec<(Option<i64>, String)> = v
+        .get("credits")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|c| c.get("status").and_then(Value::as_str) == Some("available"))
+        .filter_map(|c| c.get("expires_at")?.as_str())
+        .map(|s| (DateTime::parse_from_rfc3339(s).ok().map(|d| d.timestamp_millis()), s.to_string()))
+        .collect();
+    // Dates that don't parse go last, in text order.
+    out.sort_by(|a, b| (a.0.is_none(), a.0, &a.1).cmp(&(b.0.is_none(), b.0, &b.1)));
+    out.into_iter().map(|(_, s)| s).collect()
+}
+
+/// What happened when a banked reset was used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResetResult {
+    Reset,
+    NothingToReset,
+    NoCredit,
+    AlreadyRedeemed,
+}
+
+impl ResetResult {
+    /// Reads the `code` in a consume response. `None` for a code Rota doesn't know.
+    pub fn from_consume(v: &Value) -> Option<Self> {
+        Some(match v.get("code")?.as_str()? {
+            "reset" => Self::Reset,
+            "nothing_to_reset" => Self::NothingToReset,
+            "no_credit" => Self::NoCredit,
+            "already_redeemed" => Self::AlreadyRedeemed,
+            _ => return None,
+        })
+    }
+
+    /// What to tell the person.
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::Reset => "Limits back to 100%",
+            Self::NothingToReset => "Nothing to reset yet",
+            Self::NoCredit => "No resets left",
+            Self::AlreadyRedeemed => "That reset was already used",
+        }
+    }
 }
 
 #[cfg(test)]
@@ -114,5 +168,41 @@ mod tests {
         let l = &u.limits[0];
         assert_eq!((l.kind.as_str(), l.group.as_str(), l.percent), ("codex_usage", "usage", 100.0));
         assert_eq!(l.resets_at.as_deref(), Some("1970-01-01T00:17:10Z"));
+    }
+
+    #[test]
+    fn banked_resets_come_from_the_usage_count() {
+        let v = json!({"rate_limit_reset_credits": {"available_count": 2, "applicable_available_count": 2}});
+        assert_eq!(from_wham(&v, 0).0.reset_credits, Some(ResetCredits { available: 2, expires: vec![] }));
+        assert_eq!(from_wham(&json!({"rate_limit_reset_credits": {"available_count": 0}}), 0).0.reset_credits, None);
+        assert_eq!(from_wham(&json!({"rate_limit_reset_credits": null}), 0).0.reset_credits, None);
+        assert_eq!(from_wham(&json!({"plan_type": "plus"}), 0).0.reset_credits, None);
+    }
+
+    #[test]
+    fn reset_list_keeps_available_credits_soonest_first() {
+        let v = json!({"available_count": 3, "total_earned_count": 9, "credits": [
+            {"id": "a", "reset_type": "codex_rate_limits", "status": "available", "granted_at": "2026-12-01T00:00:00Z", "expires_at": "2027-01-20T10:00:00.123456Z"},
+            {"id": "b", "reset_type": "codex_rate_limits", "status": "redeemed", "granted_at": "2026-12-01T00:00:00Z", "expires_at": "2026-12-15T00:00:00Z"},
+            {"id": "c", "reset_type": "codex_rate_limits", "status": "available", "granted_at": "2026-12-01T00:00:00Z", "expires_at": "2026-12-20T09:00:00+01:00", "title": "t"},
+            {"id": "d", "reset_type": "codex_rate_limits", "status": "available", "granted_at": "2026-12-01T00:00:00Z", "expires_at": null},
+            {"id": "e", "reset_type": "codex_rate_limits", "status": "available", "granted_at": "2026-12-01T00:00:00Z"},
+            {"id": "f", "reset_type": "other", "status": "redeeming", "granted_at": "x", "expires_at": "2026-12-16T00:00:00Z"},
+            {"id": "g", "reset_type": "other", "status": "some_new_status", "granted_at": "x", "expires_at": "2026-12-16T00:00:00Z"},
+            {"id": "h", "status": "available", "expires_at": "not a date"}]});
+        assert_eq!(reset_expiries(&v), ["2026-12-20T09:00:00+01:00", "2027-01-20T10:00:00.123456Z", "not a date"]);
+        assert!(reset_expiries(&json!({})).is_empty());
+        assert!(reset_expiries(&json!({"credits": null})).is_empty());
+    }
+
+    #[test]
+    fn every_consume_code_maps_to_a_plain_result() {
+        let r = |code: &str| ResetResult::from_consume(&json!({"code": code, "windows_reset": 2}));
+        assert_eq!(r("reset").map(ResetResult::message), Some("Limits back to 100%"));
+        assert_eq!(r("nothing_to_reset").map(ResetResult::message), Some("Nothing to reset yet"));
+        assert_eq!(r("no_credit").map(ResetResult::message), Some("No resets left"));
+        assert_eq!(r("already_redeemed").map(ResetResult::message), Some("That reset was already used"));
+        assert_eq!(r("something_new"), None);
+        assert_eq!(ResetResult::from_consume(&json!({"windows_reset": 1})), None);
     }
 }

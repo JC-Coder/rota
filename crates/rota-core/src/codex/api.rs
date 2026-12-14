@@ -1,7 +1,7 @@
-//! The two OpenAI endpoints Rota calls. They're what Codex itself uses, and the usage one
-//! isn't documented, so every call can fail gracefully. Both addresses are fixed here and
-//! never come from `auth.json`, `config.toml` or the environment, so a changed file can't
-//! send a refresh token somewhere else (ADR 0016).
+//! The OpenAI endpoints Rota calls. They're what Codex itself uses, and only the token one
+//! is a standard, so every call can fail gracefully. Every address is fixed here and never
+//! comes from `auth.json`, `config.toml` or the environment, so a changed file can't send a
+//! token somewhere else (ADR 0016, 0019).
 
 use std::future::Future;
 use std::time::Duration;
@@ -14,6 +14,10 @@ use crate::error::{Error, Result};
 
 pub const TOKEN_URL: &str = "https://auth.openai.com/oauth/token";
 pub const USAGE_URL: &str = "https://chatgpt.com/backend-api/wham/usage";
+/// The account's banked resets, with when each one runs out (ADR 0019).
+pub const RESETS_URL: &str = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits";
+/// Spends one banked reset. Only ever called when the person confirms it (ADR 0019).
+pub const USE_RESET_URL: &str = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume";
 /// The only sign-in server Rota will renew a login against.
 pub const ISSUER: &str = "https://auth.openai.com";
 /// Codex's public OAuth client id, used when the login doesn't name one.
@@ -45,6 +49,15 @@ impl std::fmt::Debug for RefreshRequest {
 pub trait CodexApi: Send + Sync {
     fn refresh(&self, req: &RefreshRequest) -> impl Future<Output = Result<CodexToken>> + Send;
     fn usage(&self, access_token: &str, account_id: &str) -> impl Future<Output = Result<Value>> + Send;
+    fn reset_credits(&self, access_token: &str, account_id: &str) -> impl Future<Output = Result<Value>> + Send;
+    /// Spends one banked reset. `redeem_request_id` makes a repeat of the same request
+    /// harmless, so pass a fresh one for each press of the button.
+    fn use_reset(&self, access_token: &str, account_id: &str, redeem_request_id: &str) -> impl Future<Output = Result<Value>> + Send;
+}
+
+/// The body for [`USE_RESET_URL`]. No `credit_id`, so OpenAI picks which reset to spend.
+pub fn use_reset_body(redeem_request_id: &str) -> Value {
+    serde_json::json!({ "redeem_request_id": redeem_request_id })
 }
 
 pub struct HttpCodexApi {
@@ -129,6 +142,33 @@ impl CodexApi for HttpCodexApi {
             .map_err(net_err)?;
         check(resp, false).await?.json().await.map_err(net_err)
     }
+
+    async fn reset_credits(&self, access_token: &str, account_id: &str) -> Result<Value> {
+        let resp = self
+            .http
+            .get(RESETS_URL)
+            .bearer_auth(access_token)
+            .header("ChatGPT-Account-Id", account_id)
+            .header("Accept", "application/json")
+            .send()
+            .await
+            .map_err(net_err)?;
+        check(resp, false).await?.json().await.map_err(net_err)
+    }
+
+    async fn use_reset(&self, access_token: &str, account_id: &str, redeem_request_id: &str) -> Result<Value> {
+        let resp = self
+            .http
+            .post(USE_RESET_URL)
+            .bearer_auth(access_token)
+            .header("ChatGPT-Account-Id", account_id)
+            .header("Accept", "application/json")
+            .json(&use_reset_body(redeem_request_id))
+            .send()
+            .await
+            .map_err(net_err)?;
+        check(resp, false).await?.json().await.map_err(net_err)
+    }
 }
 
 #[cfg(test)]
@@ -148,5 +188,10 @@ mod tests {
         }
         assert!(!error_code(&json!({"error": "server_error"})).is_some_and(is_dead_login));
         assert!(error_code(&json!({})).is_none());
+    }
+
+    #[test]
+    fn the_reset_body_lets_openai_pick_the_credit() {
+        assert_eq!(use_reset_body("r-1"), json!({"redeem_request_id": "r-1"}));
     }
 }

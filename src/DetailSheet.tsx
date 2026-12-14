@@ -1,20 +1,21 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { AnimatePresence, motion } from "motion/react";
-import { Check, Copy, RefreshCw, X } from "lucide-react";
+import { Check, Copy, RefreshCw, RotateCcw, X } from "lucide-react";
 import { ProviderLogo } from "./Providers";
 import { TOOL_TEXT } from "./tools";
 import { TOOL_LABEL, type Account, type UsageLimit } from "./types";
 import { Actions, Avatar, Button, HealthLine, InUse, Meter, type ActionHandlers } from "./components";
-import { dateText, groupLabel, loginHealth, noMeterText, updatedText } from "./format";
+import { canUseReset, dateText, groupLabel, loginHealth, noMeterText, resetsText, updatedText } from "./format";
 
 /** Everything about one account: full usage, identity, login and actions. */
-export function DetailSheet({ account, onClose, h, onSwitch, onRefresh, busy }: {
+export function DetailSheet({ account, onClose, h, onSwitch, onRefresh, onUseReset, busy }: {
   account: Account | null;
   onClose(): void;
   h: ActionHandlers;
   onSwitch(a: Account): void;
   onRefresh(a: Account): Promise<void>;
+  onUseReset(a: Account): Promise<void>;
   busy: boolean;
 }) {
   return (
@@ -34,7 +35,7 @@ export function DetailSheet({ account, onClose, h, onSwitch, onRefresh, busy }: 
                 exit={{ y: 40, opacity: 0 }}
                 transition={{ type: "spring", stiffness: 380, damping: 36 }}
               >
-                <Body account={account} h={h} onSwitch={onSwitch} onRefresh={onRefresh} busy={busy} />
+                <Body account={account} h={h} onSwitch={onSwitch} onRefresh={onRefresh} onUseReset={onUseReset} busy={busy} />
               </motion.div>
             </Dialog.Content>
           </Dialog.Portal>
@@ -44,11 +45,12 @@ export function DetailSheet({ account, onClose, h, onSwitch, onRefresh, busy }: 
   );
 }
 
-function Body({ account: a, h, onSwitch, onRefresh, busy }: {
+function Body({ account: a, h, onSwitch, onRefresh, onUseReset, busy }: {
   account: Account;
   h: ActionHandlers;
   onSwitch(a: Account): void;
   onRefresh(a: Account): Promise<void>;
+  onUseReset(a: Account): Promise<void>;
   busy: boolean;
 }) {
   const [refreshing, setRefreshing] = useState(false);
@@ -56,6 +58,7 @@ function Body({ account: a, h, onSwitch, onRefresh, busy }: {
   const usage = a.lastUsage;
   const groups = groupBy(usage?.limits ?? []);
   const extraUsage = usage ? TOOL_TEXT[a.tool].extraUsage(usage.extraUsageEnabled) : null;
+  const resets = resetsText(usage);
 
   return (
     <>
@@ -110,6 +113,8 @@ function Body({ account: a, h, onSwitch, onRefresh, busy }: {
             </p>
           )}
           {extraUsage && <p className="text-xs text-muted">{extraUsage}</p>}
+          {resets && <p className="text-xs text-muted">{resets}</p>}
+          {canUseReset(usage) && <UseReset key={a.id} onUse={() => onUseReset(a)} />}
         </section>
 
         <section className="grid gap-3 border-t border-line pt-4">
@@ -137,6 +142,47 @@ function Body({ account: a, h, onSwitch, onRefresh, busy }: {
         </section>
       </div>
     </>
+  );
+}
+
+/** Spends a banked reset, after asking, since it can't be undone. Never fires twice. */
+function UseReset({ onUse }: { onUse(): Promise<void> }) {
+  const [confirm, setConfirm] = useState(false);
+  const [sending, setSending] = useState(false);
+  const inFlight = useRef(false);
+
+  if (confirm) {
+    return (
+      <div className="grid gap-2 text-[13px]">
+        <p>Use one reset now? Your Codex limits go back to 100%. This can't be undone.</p>
+        <div className="flex gap-2">
+          <Button
+            variant="solid"
+            disabled={sending}
+            onClick={async () => {
+              if (inFlight.current) return;
+              inFlight.current = true;
+              setSending(true);
+              try {
+                await onUse();
+              } finally {
+                inFlight.current = false;
+                setSending(false);
+                setConfirm(false);
+              }
+            }}
+          >
+            {sending ? "Using reset…" : "Use reset"}
+          </Button>
+          <Button disabled={sending} onClick={() => setConfirm(false)}>Keep it</Button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <Button variant="outline" className="justify-self-start" icon={<RotateCcw size={14} />} onClick={() => setConfirm(true)}>
+      Use reset
+    </Button>
   );
 }
 

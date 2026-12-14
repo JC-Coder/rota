@@ -10,6 +10,14 @@ export interface Usage {
   limits: UsageLimit[];
   extraUsageEnabled: boolean;
   fetchedAt: number;
+  /** Codex's banked resets. Missing for other tools and older saved usage. */
+  resetCredits?: ResetCredits | null;
+}
+
+export interface ResetCredits {
+  available: number;
+  /** When each available reset runs out, ISO 8601, soonest first. Can be empty. */
+  expires: string[];
 }
 
 export type Tool = "claude" | "grok" | "codex";

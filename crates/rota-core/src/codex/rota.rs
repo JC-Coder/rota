@@ -7,7 +7,7 @@ use serde_json::Value;
 use super::api::CodexApi;
 use super::live::{self, Login};
 use super::signin::CodexSignIn;
-use super::usage::from_wham;
+use super::usage::{ResetResult, from_wham, reset_expiries};
 use crate::api::Api;
 use crate::error::{Error, Result};
 use crate::grok::api::GrokApi;
@@ -203,73 +203,17 @@ impl<A: Api, G: GrokApi, C: CodexApi> Rota<A, G, C> {
         }
     }
 
-    /// Current usage for one Codex account. Uses the live access token for the live
-    /// account and never renews it (Codex owns that one). Idle accounts are renewed if needed.
+    /// Current usage for one Codex account, with the banked resets when it has any.
     pub(crate) async fn codex_usage(&self, id: &str) -> Result<Usage> {
-        let (token, account_id, id_plan) = {
-            let _g = self.lock.lock().await;
-            let mut data = self.store.load()?;
-            let acct = data.get(id)?.clone();
-            let live_login = live::read_login(&self.codex_paths)?;
-            let is_live = match &live_login {
-                Some(l) => self.codex_owner(&data, l)?.as_deref() == Some(id),
-                None => false,
-            };
-            if is_live {
-                let login = live_login.ok_or_else(|| Error::NoSavedLogin(acct.name.clone()))?;
-                if live::access_expires_at_ms(&login).is_some_and(|t| t <= now_ms()) {
-                    return Err(Error::CodexApi("waiting for Codex to renew this login".into()));
-                }
-                (
-                    live::access_token(&login).unwrap_or_default().to_string(),
-                    live::account_id(&login).unwrap_or(&acct.account_uuid).to_string(),
-                    live::plan(&login),
-                )
-            } else {
-                let mut login = self.saved_codex_login(id)?.ok_or_else(|| Error::NoSavedLogin(acct.name.clone()))?;
-                let expiring = live::access_expires_at_ms(&login).is_some_and(|t| t <= now_ms() + EXPIRY_MARGIN_MS);
-                if expiring {
-                    // That login is the one Codex holds, so it's Codex's to renew.
-                    if live_login.as_ref().is_some_and(|l| live::same_login(l, &login)) {
-                        return Err(Error::CodexApi("waiting for Codex to renew this login".into()));
-                    }
-                    let switches = data.switches_for(Tool::Codex);
-                    let home = self.codex_paths.home.clone();
-                    let running = self.running_codex().await;
-                    if sessions::on_account(&running, &switches, id, &home) > 0 {
-                        // Renewing would spend the refresh token those sessions still hold.
-                        return Err(Error::CodexApi("waiting for the Codex sessions on this account to close".into()));
-                    }
-                    // Fail before spending the refresh token if the new one couldn't be saved.
-                    self.vault.set(id, &Value::Object(login.clone()).to_string())?;
-                    let dead = acct.refresh_expires_at.is_some_and(|t| t <= now_ms());
-                    let resp = match live::refresh_request(&login) {
-                        Ok(_) if dead => Err(Error::Unauthorized),
-                        Ok(req) => self.codex_api.refresh(&req).await,
-                        Err(e) => Err(e),
-                    };
-                    let resp = match resp {
-                        Ok(r) => r,
-                        Err(Error::Unauthorized) => {
-                            if let Ok(a) = data.get_mut(id) {
-                                a.refresh_expires_at.get_or_insert(now_ms());
-                            }
-                            self.store.save(&data)?;
-                            return Err(Error::Unauthorized);
-                        }
-                        Err(e) => return Err(e),
-                    };
-                    live::apply_refresh(&mut login, &resp, now_ms());
-                    // Save before anything else: the old refresh token no longer works.
-                    self.save_codex_login(&mut data, id, &login)?;
-                    self.store.save(&data)?;
-                }
-                (live::access_token(&login).unwrap_or_default().to_string(), acct.account_uuid.clone(), live::plan(&login))
-            }
-        };
-
+        let (token, account_id, id_plan) = self.codex_token(id).await?;
         let raw = self.codex_api.usage(&token, &account_id).await?;
-        let (usage, plan) = from_wham(&raw, now_ms());
+        let (mut usage, plan) = from_wham(&raw, now_ms());
+        if let Some(resets) = usage.reset_credits.as_mut() {
+            // The list only adds the dates, so if it fails the count stays (ADR 0010).
+            if let Ok(list) = self.codex_api.reset_credits(&token, &account_id).await {
+                resets.expires = reset_expiries(&list);
+            }
+        }
 
         let _g = self.lock.lock().await;
         let mut data = self.store.load()?;
@@ -281,6 +225,87 @@ impl<A: Api, G: GrokApi, C: CodexApi> Rota<A, G, C> {
             self.store.save(&data)?;
         }
         Ok(usage)
+    }
+
+    /// Spend one of a Codex account's banked resets. A reset can't be given back, so this
+    /// runs only when the person confirms it, never on its own (ADR 0019). Each call sends
+    /// exactly one request with a fresh request id, then checks usage again.
+    pub async fn codex_use_reset(&self, id: &str) -> Result<ResetResult> {
+        if self.store.load()?.get(id)?.tool != Tool::Codex {
+            return Err(Error::Message("only Codex accounts have resets".into()));
+        }
+        let (token, account_id, _) = self.codex_token(id).await?;
+        let request_id = uuid::Uuid::new_v4().to_string();
+        let resp = self.codex_api.use_reset(&token, &account_id, &request_id).await;
+        // Even a failed request may have gone through, so show the limits as they are now.
+        let _ = self.codex_usage(id).await;
+        ResetResult::from_consume(&resp?)
+            .ok_or_else(|| Error::Message("OpenAI sent a reply Rota doesn't know. Check the meters to see if the reset was used.".into()))
+    }
+
+    /// An access token, workspace id and plan to call OpenAI with for one Codex account.
+    /// Uses the live access token for the live account and never renews it (Codex owns
+    /// that one). Idle accounts are renewed if needed (ADR 0004, 0017).
+    async fn codex_token(&self, id: &str) -> Result<(String, String, Option<String>)> {
+        let _g = self.lock.lock().await;
+        let mut data = self.store.load()?;
+        let acct = data.get(id)?.clone();
+        let live_login = live::read_login(&self.codex_paths)?;
+        let is_live = match &live_login {
+            Some(l) => self.codex_owner(&data, l)?.as_deref() == Some(id),
+            None => false,
+        };
+        if is_live {
+            let login = live_login.ok_or_else(|| Error::NoSavedLogin(acct.name.clone()))?;
+            if live::access_expires_at_ms(&login).is_some_and(|t| t <= now_ms()) {
+                return Err(Error::CodexApi("waiting for Codex to renew this login".into()));
+            }
+            Ok((
+                live::access_token(&login).unwrap_or_default().to_string(),
+                live::account_id(&login).unwrap_or(&acct.account_uuid).to_string(),
+                live::plan(&login),
+            ))
+        } else {
+            let mut login = self.saved_codex_login(id)?.ok_or_else(|| Error::NoSavedLogin(acct.name.clone()))?;
+            let expiring = live::access_expires_at_ms(&login).is_some_and(|t| t <= now_ms() + EXPIRY_MARGIN_MS);
+            if expiring {
+                // That login is the one Codex holds, so it's Codex's to renew.
+                if live_login.as_ref().is_some_and(|l| live::same_login(l, &login)) {
+                    return Err(Error::CodexApi("waiting for Codex to renew this login".into()));
+                }
+                let switches = data.switches_for(Tool::Codex);
+                let home = self.codex_paths.home.clone();
+                let running = self.running_codex().await;
+                if sessions::on_account(&running, &switches, id, &home) > 0 {
+                    // Renewing would spend the refresh token those sessions still hold.
+                    return Err(Error::CodexApi("waiting for the Codex sessions on this account to close".into()));
+                }
+                // Fail before spending the refresh token if the new one couldn't be saved.
+                self.vault.set(id, &Value::Object(login.clone()).to_string())?;
+                let dead = acct.refresh_expires_at.is_some_and(|t| t <= now_ms());
+                let resp = match live::refresh_request(&login) {
+                    Ok(_) if dead => Err(Error::Unauthorized),
+                    Ok(req) => self.codex_api.refresh(&req).await,
+                    Err(e) => Err(e),
+                };
+                let resp = match resp {
+                    Ok(r) => r,
+                    Err(Error::Unauthorized) => {
+                        if let Ok(a) = data.get_mut(id) {
+                            a.refresh_expires_at.get_or_insert(now_ms());
+                        }
+                        self.store.save(&data)?;
+                        return Err(Error::Unauthorized);
+                    }
+                    Err(e) => return Err(e),
+                };
+                live::apply_refresh(&mut login, &resp, now_ms());
+                // Save before anything else: the old refresh token no longer works.
+                self.save_codex_login(&mut data, id, &login)?;
+                self.store.save(&data)?;
+            }
+            Ok((live::access_token(&login).unwrap_or_default().to_string(), acct.account_uuid.clone(), live::plan(&login)))
+        }
     }
 
     async fn running_codex(&self) -> Vec<Session> {

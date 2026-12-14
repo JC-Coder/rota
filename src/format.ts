@@ -1,4 +1,4 @@
-import type { Account, Stale, UsageLimit } from "./types";
+import type { Account, Stale, Usage, UsageLimit } from "./types";
 import { TOOL_TEXT } from "./tools";
 
 const DAY = 86_400_000;
@@ -110,6 +110,26 @@ export function groupLabel(group: string): string {
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => (n === 1 ? one : many);
+
+/** The meters a Codex reset puts back to 100%. */
+const RESET_KINDS = ["codex_5h", "codex_weekly", "codex_monthly"];
+
+/** "2 resets · next expires 20 Dec", or null when there are none. */
+export function resetsText(u?: Usage | null): string | null {
+  const r = u?.resetCredits;
+  if (!r || r.available <= 0) return null;
+  const count = `${r.available} ${plural(r.available, "reset")}`;
+  const next = r.expires[0] ? new Date(r.expires[0]) : null;
+  if (!next || Number.isNaN(next.getTime())) return count;
+  const date = next.toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  return `${count} · ${r.available === 1 ? "expires" : "next expires"} ${date}`;
+}
+
+/** A reset only does something once a covered limit is more than 20% used. */
+export function canUseReset(u?: Usage | null): boolean {
+  if (!u || (u.resetCredits?.available ?? 0) <= 0) return false;
+  return u.limits.some((l) => RESET_KINDS.includes(l.kind) && l.percent > 20);
+}
 
 /** What a running session of the tool is called: "Claude" sessions, "Grok Build" sessions. */
 export function sessionName(tool: Account["tool"]): string {

@@ -40,7 +40,7 @@ pub fn from_billing(v: &Value, fetched_at: i64) -> (Usage, Option<String>) {
         limits.push(UsageLimit { kind: kind.into(), group: group.into(), percent, severity: None, resets_at });
     }
     let extra_usage_enabled = v.get("onDemandEnabled").and_then(Value::as_bool).unwrap_or(false);
-    (Usage { limits, extra_usage_enabled, fetched_at }, plan)
+    (Usage { limits, extra_usage_enabled, fetched_at, reset_credits: None }, plan)
 }
 
 #[cfg(test)]

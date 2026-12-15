@@ -320,7 +320,7 @@ body {
 .agents-row {
   display: grid; gap: 12px; margin-top: 28px;
 }
-@media (min-width: 640px) { .agents-row { grid-template-columns: repeat(3, 1fr); } }
+@media (min-width: 640px) { .agents-row { grid-template-columns: repeat(2, 1fr); } }
 .agent-item {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   padding: 16px 18px; border-radius: 12px;

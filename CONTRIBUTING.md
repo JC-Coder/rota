@@ -14,6 +14,10 @@ Thanks for helping out. Rota handles people's logins, so the bar for changes to 
 | `docs/adr` | One record per architecture decision. Write a new one before breaking a rule in `architecture.md`. |
 | `docs/design.md` | How Rota works and what was learned testing against real accounts. Read it before changing the core. |
 
+## Bundled Antigravity helper
+
+Tauri runs `pnpm build:helper` before development and packaging. The [build script](scripts/agy-auth/build.mjs) verifies the Go module checksum, applies [the patch](scripts/agy-auth/unified.patch) to a temporary copy and builds target-specific binaries. Only the official agy CLI is required at runtime. To upgrade the helper, review the upstream diff, update the version and checksum together, and refresh [the notices](src-tauri/agy-auth-NOTICES.txt). Check that the bundled helper and `agy login --status` agree before testing Switch and Undo with test accounts.
+
 ## Run it
 
 Set up the tools listed under [Install](README.md#install), then:
@@ -23,7 +27,7 @@ pnpm install
 pnpm tauri dev
 ```
 
-This runs against your real Claude Code, Grok Build and Codex logins. To work on the UI without touching any accounts, run the browser version with sample data:
+This runs against your real Claude Code, Grok Build, Codex and Antigravity logins. To work on the UI without touching any accounts, run the browser version with sample data:
 
 ```sh
 pnpm dev
@@ -48,6 +52,7 @@ Run these before opening a pull request:
 
 ```sh
 cargo test -p rota-core
+pnpm build:helper
 cargo clippy --workspace -- -D warnings
 pnpm build
 ```

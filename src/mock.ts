@@ -8,7 +8,7 @@ const D = 24 * H;
 const iso = (ms: number) => new Date(ms).toISOString();
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-const PLAN: Record<Tool, string> = { claude: "Pro", grok: "SuperGrok", codex: "Plus" };
+const PLAN: Record<Tool, string> = { claude: "Pro", grok: "SuperGrok", codex: "Plus", antigravity: "Google" };
 
 let accounts: Account[] = [
   {
@@ -72,6 +72,23 @@ let accounts: Account[] = [
       { kind: "grok_weekly", group: "weekly", percent: 12, resetsAt: iso(now + 5.6 * D) },
     ] },
   },
+  {
+    id: "ag1", tool: "antigravity", name: "Work", color: "teal", accountUuid: "ag1", email: "sam@northwind.dev",
+    orgName: null, plan: "Google", loginExpiresAt: null, refreshExpiresAt: null, addedAt: now - 3 * D, isLive: true,
+    lastUsage: { extraUsageEnabled: false, fetchedAt: now, limits: [
+      { kind: "Gemini 4 Carbon (High)", group: "All Models", percent: 63 },
+      { kind: "Claude Opus 5.5 (High)", group: "All Models", percent: 38 },
+      { kind: "Gemini 4 Neon (Medium)", group: "All Models", percent: 19 },
+    ] },
+  },
+  {
+    id: "ag2", tool: "antigravity", name: "Personal", color: "violet", accountUuid: "ag2", email: "sam@example.com",
+    orgName: null, plan: "Google", loginExpiresAt: null, refreshExpiresAt: null, addedAt: now - D, isLive: false,
+    lastUsage: { extraUsageEnabled: false, fetchedAt: now, limits: [
+      { kind: "Gemini 4 Carbon (High)", group: "All Models", percent: 12 },
+      { kind: "Claude Opus 5.5 (High)", group: "All Models", percent: 8 },
+    ] },
+  },
 ];
 
 let issues: SetupIssue[] = [
@@ -124,6 +141,11 @@ export const mockApi: RotaApi = {
       orgName: null, loginExpiresAt: Date.now() + 8 * H, refreshExpiresAt: Date.now() + 30 * D,
       addedAt: Date.now(), isLive: false, lastUsage: null,
     };
+    if (tool === "antigravity") {
+      accounts = accounts.map((x) => x.tool === tool ? { ...x, isLive: false } : x);
+      a.isLive = true;
+      a.refreshExpiresAt = null;
+    }
     accounts = [...accounts, a];
     return a;
   },
@@ -196,6 +218,9 @@ export const mockApi: RotaApi = {
   async grokStatus() {
     return { path: new URLSearchParams(location.search).has("nogrok") ? null : "/Users/you/.grok/bin/grok" };
   },
+  async antigravityStatus() {
+    return { path: "/usr/local/bin/agy" };
+  },
   async codexStatus() {
     return { path: new URLSearchParams(location.search).has("nocodex") ? null : "/opt/homebrew/bin/codex" };
   },
@@ -232,7 +257,7 @@ export const mockApi: RotaApi = {
     return false;
   },
   async appVersion() {
-    return "0.5.0";
+    return "0.6.0";
   },
   async updateStatus() {
     return null;

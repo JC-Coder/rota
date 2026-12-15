@@ -2,6 +2,8 @@
 
 Status: Accepted · 2026-11-27
 
+Amended by [0020](0020-antigravity.md) for Antigravity CLI.
+
 ## Context
 
 Testing against real accounts showed that:

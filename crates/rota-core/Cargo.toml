@@ -3,7 +3,7 @@ name = "rota-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Core logic for Rota: keeps several Claude Code and Grok Build logins and swaps the live one."
+description = "Core logic for Rota: manages saved accounts, usage and switching across coding tools."
 
 [dependencies]
 dirs = "6"

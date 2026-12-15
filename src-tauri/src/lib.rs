@@ -93,8 +93,12 @@ fn list_accounts(state: State<'_, AppState>) -> Result<Vec<AccountView>, String>
 
 #[tauri::command]
 async fn switch_account(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<Account, String> {
-    let a = state.core.switch(&id).await.map_err(err)?;
+    let result = state.core.switch(&id).await.map_err(err);
     changed(&app);
+    let a = result?;
+    if a.tool == Tool::Antigravity {
+        spawn_usage(app, a.id.clone());
+    }
     Ok(a)
 }
 
@@ -141,6 +145,14 @@ async fn add_account(
     email: String,
 ) -> Result<Account, String> {
     let a = match tool {
+        Tool::Antigravity => {
+            let core = state.core.clone();
+            let result = run_cancellable(&state, async move { core.agy_sign_in(None, &name, &color).await }).await;
+            changed(&app);
+            let account = result?;
+            spawn_usage(app, account.id.clone());
+            return Ok(account);
+        }
         Tool::Claude => {
             let s = run_claude_sign_in(&state, Some(email).filter(|e| !e.trim().is_empty())).await?;
             state.core.add_from_sign_in(&name, &color, s).await
@@ -163,6 +175,7 @@ async fn add_account(
 #[tauri::command]
 async fn import_current(app: AppHandle, state: State<'_, AppState>, tool: Tool, name: String, color: String) -> Result<Account, String> {
     let a = match tool {
+        Tool::Antigravity => state.core.import_agy(&name, &color).await,
         Tool::Claude => state.core.import_live(&name, &color).await,
         Tool::Grok => state.core.import_grok_live(&name, &color).await,
         Tool::Codex => state.core.import_codex_live(&name, &color).await,
@@ -189,6 +202,14 @@ async fn relink_account(app: AppHandle, state: State<'_, AppState>, id: String) 
         (a.tool, a.email.clone())
     };
     let a = match tool {
+        Tool::Antigravity => {
+            let core = state.core.clone();
+            let result = run_cancellable(&state, async move { core.agy_sign_in(Some(&id), "", "").await }).await;
+            changed(&app);
+            let account = result?;
+            spawn_usage(app, account.id.clone());
+            return Ok(account);
+        }
         Tool::Claude => {
             let s = run_claude_sign_in(&state, Some(email)).await?;
             state.core.relink_from_sign_in(&id, s).await
@@ -249,9 +270,9 @@ struct Importable {
 }
 
 /// Logins already on this computer that Rota doesn't have yet: Claude's old
-/// folder-per-account setup and default folder, and the Grok Build and Codex logins in use.
+/// folder-per-account setup and default folder, and the other tools’ current accounts.
 #[tauri::command]
-fn find_importable(state: State<'_, AppState>) -> Result<Vec<Importable>, String> {
+async fn find_importable(state: State<'_, AppState>) -> Result<Vec<Importable>, String> {
     let data = state.core.store().load().map_err(err)?;
     let home = dirs::home_dir().ok_or("no home folder")?;
     let mut dirs_found: Vec<(PathBuf, String)> = vec![(home.join(".claude"), String::new())];
@@ -314,6 +335,17 @@ fn find_importable(state: State<'_, AppState>) -> Result<Vec<Importable>, String
             tool: Tool::Codex,
         });
     }
+    if let Ok(Some(email)) = rota_core::antigravity::identity().await
+        && data.by_uuid(Tool::Antigravity, &email).is_none()
+    {
+        out.push(Importable {
+            path: "agy".into(),
+            email,
+            suggested_name: String::new(),
+            current: true,
+            tool: Tool::Antigravity,
+        });
+    }
     Ok(out)
 }
 
@@ -325,6 +357,7 @@ async fn stale_sessions(state: State<'_, AppState>, tool: Tool) -> Result<Stale,
     let data = state.core.store().load().map_err(err)?;
     let home = dirs::home_dir().ok_or("no home folder")?;
     let (running, default_dir) = match tool {
+        Tool::Antigravity => (tauri::async_runtime::spawn_blocking(sessions::running_agy).await.map_err(err)?, home.join(".gemini")),
         Tool::Claude => (tauri::async_runtime::spawn_blocking(sessions::running).await.map_err(err)?, home.join(".claude")),
         Tool::Grok => (tauri::async_runtime::spawn_blocking(sessions::running_grok).await.map_err(err)?, home.join(".grok")),
         Tool::Codex => (tauri::async_runtime::spawn_blocking(sessions::running_codex).await.map_err(err)?, home.join(".codex")),
@@ -447,6 +480,12 @@ async fn grok_status() -> ClaudeStatus {
 
 async fn find_codex() -> Option<PathBuf> {
     tauri::async_runtime::spawn_blocking(codex_signin::find_codex).await.ok().flatten()
+}
+
+#[tauri::command]
+async fn antigravity_status() -> ClaudeStatus {
+    let path = tauri::async_runtime::spawn_blocking(rota_core::antigravity::find_agy).await.ok().flatten();
+    ClaudeStatus { path: path.map(|p| p.to_string_lossy().into()) }
 }
 
 #[tauri::command]
@@ -694,12 +733,21 @@ fn start_codex_watcher(app: AppHandle, paths: CodexPaths) {
 async fn sync_tool(app: AppHandle, tool: Tool) {
     let core = app.state::<AppState>().core.clone();
     let outcome = match tool {
+        Tool::Antigravity => core.sync_agy().await,
         Tool::Claude => core.sync_live().await,
         Tool::Grok => core.sync_grok().await,
         Tool::Codex => core.sync_codex().await,
     };
     match outcome {
         Ok(SyncOutcome::Unchanged) => {}
+        Ok(SyncOutcome::AntigravityChanged) => {
+            changed(&app);
+            if let Ok(data) = core.store().load()
+                && let Some(id) = data.active_id(Tool::Antigravity)
+            {
+                spawn_usage(app, id.to_owned());
+            }
+        }
         Ok(o) => {
             let _ = app.emit("live-sync", &o);
             changed(&app);
@@ -769,6 +817,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             let limit = a.last_usage.as_ref().and_then(|u| match tool {
                 Tool::Claude => u.limits.iter().find(|l| l.kind == "session"),
                 Tool::Grok | Tool::Codex => u.limits.first(),
+                Tool::Antigravity => u.limits.iter().max_by(|a, b| a.percent.total_cmp(&b.percent)),
             });
             let meter = limit.map(|l| format!("  {:.0}%", l.percent)).unwrap_or_default();
             let name = settings.shown(&a.name);
@@ -1043,8 +1092,13 @@ pub fn run() {
                         let acc = acc.to_string();
                         tauri::async_runtime::spawn(async move {
                             let core = app.state::<AppState>().core.clone();
-                            if let Err(e) = core.switch(&acc).await {
-                                eprintln!("rota: switch failed: {e}");
+                            match core.switch(&acc).await {
+                                Ok(a) if a.tool == Tool::Antigravity => spawn_usage(app.clone(), a.id),
+                                Err(rota_core::Error::Antigravity(message)) => {
+                                    let _ = app.notification().builder().title("Antigravity switch failed").body(message).show();
+                                }
+                                Err(e) => eprintln!("rota: switch failed: {e}"),
+                                Ok(_) => {}
                             }
                             changed(&app);
                         });
@@ -1073,6 +1127,13 @@ pub fn run() {
             start_watcher(handle.clone(), paths.credentials_file().map(PathBuf::from));
             start_grok_watcher(handle.clone(), grok_auth.clone());
             start_codex_watcher(handle.clone(), codex_paths.clone());
+            let agy = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    sync_tool(agy.clone(), Tool::Antigravity).await;
+                    tokio::time::sleep(Duration::from_secs(30)).await;
+                }
+            });
             tauri::async_runtime::spawn(update_loop(handle.clone()));
             tauri::async_runtime::spawn(usage_loop(handle));
             Ok(())
@@ -1109,6 +1170,7 @@ pub fn run() {
             set_autostart,
             claude_status,
             grok_status,
+            antigravity_status,
             codex_status,
             get_settings,
             save_settings,

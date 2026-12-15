@@ -106,7 +106,7 @@ export function AddSheet({ open, onOpenChange, defaultColor, prefill, status, ac
                       {!picked ? "Add account" : current ? "Save current login" : `Add a ${TOOL_TEXT[tool].provider} account`}
                     </Dialog.Title>
                     <Dialog.Description className={picked ? "mt-1 text-[13px] text-muted" : "mt-2 text-[13px]"}>
-                      {!picked ? "Choose a provider" : current
+                      {!picked ? "Choose a provider" : current && tool === "antigravity" ? "Save this session for future switches. The bundled helper manages Google credentials and checks quotas." : current
                         ? `Rota saves the login ${label} is using now${email && !hidden ? ` (${email})` : ""}. No sign-in needed.`
                         : TOOL_TEXT[tool].signInPrompt}
                     </Dialog.Description>

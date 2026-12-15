@@ -2,6 +2,8 @@
 
 Status: Accepted · 2026-11-27
 
+Amended by [0020](0020-antigravity.md) for Antigravity CLI.
+
 ## Context
 
 A new login must land in exactly the account the person clicked, and must never overwrite the live login or another account's login. Copying keys out of another folder would leave two copies of one login that renew separately, and one of them would end up logged out ([0004](0004-never-renew-the-live-login.md)).

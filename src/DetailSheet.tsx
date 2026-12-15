@@ -101,7 +101,7 @@ function Body({ account: a, h, onSwitch, onRefresh, onUseReset, busy }: {
             groups.map(([group, limits]) => (
               <div key={group} className="grid gap-3">
                 {/* A single limit already names its window. */}
-                {limits.length > 1 && <p className="text-xs font-semibold text-muted">{groupLabel(group)}</p>}
+                {a.tool !== "antigravity" && limits.length > 1 && <p className="text-xs font-semibold text-muted">{groupLabel(group)}</p>}
                 {limits.map((l) => (
                   <Meter key={l.kind} limit={l} />
                 ))}

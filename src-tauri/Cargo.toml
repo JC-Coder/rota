@@ -3,7 +3,7 @@ name = "rota"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Switch the Claude Code account every app uses, with one click."
+description = "Switch Claude Code, Grok Build, Codex or Antigravity accounts in one click."
 
 [lib]
 # The `_lib` suffix avoids a name clash with the bin on Windows (cargo#8519).

@@ -271,3 +271,34 @@ impl Env {
         self.rota_api().own(token, uuid);
     }
 }
+
+#[tokio::test]
+async fn antigravity_wrong_google_account_keeps_the_real_identity_and_cached_usage_separate() {
+    let e = env();
+    let first = e.rota.save_agy(None, "Work", "teal", "work@example.com".into()).await.unwrap();
+    let second = e.rota.save_agy(None, "Home", "sky", "home@example.com".into()).await.unwrap();
+    let result = e.rota.save_agy(Some(&first.id), "", "", second.email.clone()).await;
+    assert!(matches!(result, Err(Error::Antigravity(_))));
+    let data = e.rota.store().load().unwrap();
+    assert_eq!(data.active_id(crate::store::Tool::Antigravity), Some(second.id.as_str()));
+    assert_eq!(data.get(&first.id).unwrap(), &first);
+    assert_eq!(data.get(&second.id).unwrap(), &second);
+}
+
+#[test]
+fn antigravity_rejects_ambiguous_accounts_and_mismatched_quota() {
+    use crate::antigravity::{parse_usage, saved_id};
+
+    let email = "a@example.com";
+    let list = json!({"accounts": [{"id":"acct_ab","email":email},{"id":"acct_cd","email":email}]});
+    assert!(saved_id(&list, email).is_err());
+    assert!(saved_id(&list, "a@exam").is_err());
+    let quota = json!({"account":{"id":"acct_ab"}, "email":email, "groups":[
+        {"name":"Gemini","buckets":[{"window":"5h","remaining_fraction":0.25}]}
+    ]});
+    assert!(parse_usage(&quota, "acct_cd", email).is_err());
+    assert!(parse_usage(&quota, "acct_ab", "other@example.com").is_err());
+    let usage = parse_usage(&quota, "acct_ab", email).unwrap();
+    assert_eq!(usage.limits[0].percent, 75.0);
+    assert_eq!(usage.limits[0].resets_at, None);
+}

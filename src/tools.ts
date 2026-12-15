@@ -1,6 +1,5 @@
 import { TOOLS, TOOL_LABEL, type Tool } from "./types";
 
-/** "Claude Code, Grok Build or Codex" */
 export const TOOL_NAMES = TOOLS.map((t) => TOOL_LABEL[t]).join(", ").replace(/, ([^,]*)$/, " or $1");
 
 interface ToolText {
@@ -41,6 +40,16 @@ export const TOOL_TEXT: Record<Tool, ToolText> = {
     orgLabel: "Team",
     noMeter: (checked, managed) => (checked && managed ? "Usage is managed by your team" : "Usage isn't available yet"),
     extraUsage: (on) => `Pay as you go: ${on ? "on" : "off"}`,
+  },
+  antigravity: {
+    session: "Antigravity",
+    provider: "Google",
+    signInButton: "Continue with Google",
+    signInPrompt: "Rota saves your current CLI session before signing out to add another Google account. The bundled helper manages sessions and checks quotas.",
+    signInWaiting: (email) => `Choose ${email || "your Google account"} in the browser. Restart Antigravity after signing in.`,
+    orgLabel: "Organization",
+    noMeter: () => "Save your current Antigravity login to see usage.",
+    extraUsage: () => null,
   },
   codex: {
     session: "Codex",

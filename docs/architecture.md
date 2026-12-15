@@ -17,6 +17,7 @@ If a change would break one of these rules, write a new ADR first. Don't quietly
      │
      ▼
  OS credential store · ~/.claude · ~/.claude.json · ~/.grok · ~/.codex · Anthropic, xAI and OpenAI
+ agy CLI · bundled agy-auth · Google
 ```
 
 | Part | Owns | Never does |
@@ -31,7 +32,9 @@ If a change would break one of these rules, write a new ADR first. Don't quietly
 
 ## Rules
 
-These rules protect people's logins. Each one links to the ADR that explains it.
+[ADR 0021](adr/0021-antigravity-helper.md) covers Antigravity. [ADR 0022](adr/0022-bundled-antigravity-helper.md) pins the helper shipped next to the executable. The bundled agy-auth owns snapshots, switching and quota requests. Rota verifies the CLI email, resolves an exact helper account and follows external changes without automatic rotation.
+
+For Antigravity, the helper owns credential storage (including a live file mirror), renewal, desktop state and Google requests. The direct storage, sign-in, identity and network rules below describe Claude Code, Grok Build and Codex.
 
 1. **Logins never leave the Rust core.** Saved logins live only in the OS credential store, under Rota's own items. Commands return names, emails, plans, usage and dates, never keys. Nothing that looks like a key goes into logs, notifications or error messages. There is no plain-text fallback when the credential store is unavailable. ([0002](adr/0002-saved-logins-in-os-credential-store.md))
 2. **Only the login changes.** Every app keeps using the tool's default folder. Rota changes the login fields and nothing else. It never touches MCP tool logins, the xAI or OpenAI API key, history or settings. The one exception is `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG` in `~/.claude/settings.json`, written only when the person presses Fix. Fields Rota doesn't recognise are kept exactly as they were. ([0001](adr/0001-one-shared-folder-swap-only-the-login.md), [0018](adr/0018-offer-to-turn-off-claude-account-dialog.md))

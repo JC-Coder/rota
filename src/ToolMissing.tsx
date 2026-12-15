@@ -21,6 +21,11 @@ const INSTALL: Record<Tool, { label: string; command: string }[]> = {
   grok: isWindows
     ? [{ label: "In PowerShell", command: "irm https://x.ai/cli/install.ps1 | iex" }]
     : [{ label: "In Terminal", command: "curl -fsSL https://x.ai/cli/install.sh | bash" }],
+  antigravity: [
+    isWindows
+      ? { label: "Antigravity CLI in PowerShell", command: "irm https://antigravity.google/cli/install.ps1 | iex" }
+      : { label: "Antigravity CLI in Terminal", command: "curl -fsSL https://antigravity.google/cli/install.sh | bash" },
+  ],
   codex: [{ label: "With npm", command: "npm install -g @openai/codex" }],
 };
 

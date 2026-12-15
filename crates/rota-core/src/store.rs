@@ -17,16 +17,18 @@ pub enum Tool {
     Claude,
     Grok,
     Codex,
+    Antigravity,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 3] = [Tool::Claude, Tool::Grok, Tool::Codex];
+    pub const ALL: [Tool; 4] = [Tool::Claude, Tool::Grok, Tool::Codex, Tool::Antigravity];
 
     pub fn label(self) -> &'static str {
         match self {
             Tool::Claude => "Claude Code",
             Tool::Grok => "Grok Build",
             Tool::Codex => "Codex",
+            Tool::Antigravity => "Antigravity",
         }
     }
 }
@@ -41,7 +43,7 @@ pub struct Account {
     pub name: String,
     pub color: String,
     /// Anthropic's account id (for Grok Build, xAI's user id; for Codex, the ChatGPT workspace id). This is how logins are
-    /// matched, never by name or email.
+    /// matched. Antigravity exposes only the Google email, normalized to lowercase.
     pub account_uuid: String,
     pub email: String,
     #[serde(default)]
@@ -141,7 +143,7 @@ impl StoreData {
             .iter()
             .filter(|w| match tool {
                 Tool::Claude => matches!(owner(&w.id), None | Some(Tool::Claude)),
-                Tool::Grok | Tool::Codex => owner(&w.id) == Some(tool),
+                Tool::Grok | Tool::Codex | Tool::Antigravity => owner(&w.id) == Some(tool),
             })
             .cloned()
             .collect()

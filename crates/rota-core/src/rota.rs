@@ -37,6 +37,7 @@ pub struct AccountView {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum SyncOutcome {
+    AntigravityChanged,
     /// Nothing new.
     Unchanged,
     /// Claude Code renewed a login; we saved the new keys.
@@ -67,6 +68,7 @@ pub struct Rota<A: Api, G: GrokApi, C: CodexApi> {
     pub(crate) codex_api: C,
     /// Finds the running Codex sessions. A field so tests don't depend on this computer's processes.
     pub(crate) codex_sessions: Arc<dyn Fn() -> Vec<Session> + Send + Sync>,
+    pub(crate) agy_lock: Mutex<()>,
     pub(crate) lock: Mutex<()>,
 }
 
@@ -92,6 +94,7 @@ impl<A: Api, G: GrokApi, C: CodexApi> Rota<A, G, C> {
             grok_api,
             codex_api,
             codex_sessions: Arc::new(sessions::running_codex),
+            agy_lock: Mutex::new(()),
             lock: Mutex::new(()),
         }
     }
@@ -142,6 +145,7 @@ impl<A: Api, G: GrokApi, C: CodexApi> Rota<A, G, C> {
                 eprintln!("rota: can't read the Codex login: {e}");
                 None
             });
+        let agy_live = data.active_id(Tool::Antigravity).map(String::from);
         Ok(data
             .accounts
             .into_iter()
@@ -149,6 +153,7 @@ impl<A: Api, G: GrokApi, C: CodexApi> Rota<A, G, C> {
                 let is_live = match account.tool {
                     Tool::Claude => live_uuid.as_deref().filter(|_| has_login) == Some(account.account_uuid.as_str()),
                     Tool::Grok => grok_live.as_deref() == Some(account.account_uuid.as_str()),
+                    Tool::Antigravity => agy_live.as_deref() == Some(account.id.as_str()),
                     Tool::Codex => codex_live.as_deref() == Some(account.id.as_str()),
                 };
                 AccountView { account, is_live }
@@ -251,14 +256,16 @@ impl<A: Api, G: GrokApi, C: CodexApi> Rota<A, G, C> {
         let _g = self.lock.lock().await;
         let mut data = self.store.load()?;
         let tool = data.get(id)?.tool;
-        self.vault.delete(id)?;
+        if tool != Tool::Antigravity {
+            self.vault.delete(id)?;
+        }
         data.accounts.retain(|a| a.id != id);
         if data.active_id(tool) == Some(id) {
             data.set_active(tool, None);
         }
         match tool {
             Tool::Claude => {}
-            Tool::Grok | Tool::Codex => data.switches.retain(|w| w.id != id),
+            Tool::Grok | Tool::Codex | Tool::Antigravity => data.switches.retain(|w| w.id != id),
         }
         self.store.save(&data)
     }
@@ -270,6 +277,7 @@ impl<A: Api, G: GrokApi, C: CodexApi> Rota<A, G, C> {
         match self.store.load()?.get(id)?.tool {
             Tool::Claude => {}
             Tool::Grok => return self.grok_switch(id).await,
+            Tool::Antigravity => return self.agy_switch(id).await,
             Tool::Codex => return self.codex_switch(id).await,
         }
         let _g = self.lock.lock().await;
@@ -362,6 +370,7 @@ impl<A: Api, G: GrokApi, C: CodexApi> Rota<A, G, C> {
         match self.store.load()?.get(id)?.tool {
             Tool::Claude => {}
             Tool::Grok => return self.grok_usage(id).await,
+            Tool::Antigravity => return self.agy_usage(id).await,
             Tool::Codex => return self.codex_usage(id).await,
         }
         let token = {
@@ -420,7 +429,7 @@ impl<A: Api, G: GrokApi, C: CodexApi> Rota<A, G, C> {
     fn live_owner_is(&self, acct: &Account) -> Result<bool> {
         match acct.tool {
             Tool::Claude => {}
-            Tool::Grok | Tool::Codex => return Ok(false),
+            Tool::Grok | Tool::Codex | Tool::Antigravity => return Ok(false),
         }
         let live_uuid = live::read_oauth_account(&self.paths)?.and_then(|a| uuid_of(&a));
         Ok(live_uuid.as_deref() == Some(acct.account_uuid.as_str()) && live::read_login(&self.paths)?.is_some())

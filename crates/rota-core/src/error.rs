@@ -4,6 +4,9 @@ use crate::store::Tool;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("{0}")]
+    Antigravity(&'static str),
+
     #[error("couldn't read or write {path}: {source}")]
     Io { path: PathBuf, source: std::io::Error },
 

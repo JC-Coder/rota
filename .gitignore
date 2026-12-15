@@ -5,3 +5,5 @@ dist
 .playwright-mcp
 rota-dev.log
 /src-tauri/tauri.windows.conf.json
+
+/src-tauri/binaries/

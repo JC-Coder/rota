@@ -93,7 +93,7 @@ export function Actions({ account, h }: { account: Account; h: ActionHandlers })
   if (confirmRemove) {
     return (
       <div className="grid gap-2 text-[13px]">
-        <p>Remove {account.name} from Rota? This doesn't sign it out anywhere else.</p>
+        <p>Remove {account.name} from Rota? {account.tool === "antigravity" ? "The saved session stays in agy-auth." : "This doesn't sign it out anywhere else."}</p>
         <div className="flex gap-2">
           <Button variant="danger" onClick={() => h.onRemove(account)}>Remove</Button>
           <Button onClick={() => setConfirmRemove(false)}>Keep it</Button>

@@ -1,8 +1,8 @@
 {
   "name": "rota",
   "private": true,
-  "version": "0.5.0",
-  "description": "Switch the Claude Code, Grok Build or Codex account every app uses, in one click.",
+  "version": "0.6.0",
+  "description": "Switch Claude Code, Grok Build, Codex or Antigravity accounts in one click.",
   "license": "MIT",
   "repository": "github:JC-Coder/rota",
   "type": "module",
@@ -10,6 +10,7 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
+    "build:helper": "node scripts/agy-auth/build.mjs",
     "tauri": "tauri"
   },
   "dependencies": {

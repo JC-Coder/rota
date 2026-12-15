@@ -11,6 +11,11 @@ const logos = { claude, codex, grok };
 const PROVIDER_KEY = "rota.provider";
 
 export function ProviderLogo({ tool, size = 20 }: { tool: Tool; size?: number }) {
+  if (tool === "antigravity") return (
+    <svg aria-hidden width={size} height={size} viewBox="0 0 24 24" className="shrink-0" fill="currentColor">
+      <path d="M1 19C7 19 5 4 12 4s5 15 11 15c-7 3-7-10-11-10S8 22 1 19Z" />
+    </svg>
+  );
   // Grok's monochrome mark follows the current theme.
   return tool === "grok"
     ? <span aria-hidden className="shrink-0 bg-current" style={{ width: size, height: size, mask: `url("${grok}") center / contain no-repeat` }} />

@@ -23,6 +23,7 @@ interface Toast {
 const STATUS_CALL: Record<Tool, (a: RotaApi) => Promise<ToolStatus>> = {
   claude: (a) => a.claudeStatus(),
   grok: (a) => a.grokStatus(),
+  antigravity: (a) => a.antigravityStatus(),
   codex: (a) => a.codexStatus(),
 };
 
@@ -258,7 +259,12 @@ export default function App() {
             : `Switched to ${target.name}.`,
           undo: previous
             ? async () => {
-                await api.switchTo(previous.id);
+                try {
+                  await api.switchTo(previous.id);
+                } catch (e) {
+                  showToast({ text: errorText(e), tone: "alert" });
+                  return;
+                }
                 setSwitchedAt(Date.now());
                 await Promise.all([reload(api), checkStale(api)]);
                 showToast({ text: `Back on ${previous.name}.` });
@@ -463,7 +469,7 @@ export default function App() {
                 />
               ) : (
                 <div className="rounded-2xl border border-dashed border-line p-5 text-[13px] text-muted">
-                  No account is in use right now. Pick one below and {TOOL_LABEL[tool]} will use it everywhere.
+                  {tool === "antigravity" ? "Choose a saved Google account below or add the current account." : `No account is in use right now. Pick one below and ${TOOL_LABEL[tool]} will use it everywhere.`}
                 </div>
               )}
 
@@ -527,7 +533,7 @@ export default function App() {
             providers.select(a.tool);
             setImportable((l) => l.filter((x) => x.tool !== a.tool || x.email.toLowerCase() !== a.email.toLowerCase()));
             const s = hidden ? hideAccount(a) : a;
-            showToast({ text: `Added ${s.name} (${s.email}).` });
+            showToast({ text: tool === "antigravity" && !current ? `Added ${s.name}. Restart open Antigravity apps and sessions.` : `Added ${s.name} (${s.email}).` });
           } catch (e) {
             throw errorText(e);
           }
@@ -675,7 +681,7 @@ function Empty({ importable, hidden, mixed, onAdd, onAddFound }: { importable: I
         <h2 className="text-lg font-bold tracking-tight">{mixed ? "Add your first account" : "Add your first Claude account"}</h2>
         <p className="mt-1 text-[13px] text-muted">
           {mixed
-            ? `Rota keeps a login for each account and switches the one ${TOOL_NAMES} uses, in the terminal, VS Code and T3 Code alike.`
+            ? `Manage accounts for ${TOOL_NAMES}. The bundled agy-auth helper manages Antigravity sessions.`
             : "Rota keeps a login for each account and switches the one Claude Code uses, in the terminal, VS Code and T3 Code alike."}{" "}
           Your history, skills and settings stay shared.
         </p>

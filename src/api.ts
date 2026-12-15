@@ -21,6 +21,7 @@ export interface RotaApi {
   setAutostart(on: boolean): Promise<void>;
   claudeStatus(): Promise<ToolStatus>;
   grokStatus(): Promise<ToolStatus>;
+  antigravityStatus(): Promise<ToolStatus>;
   codexStatus(): Promise<ToolStatus>;
   getSettings(): Promise<Settings>;
   /** Resolves with the settings as saved (values kept in range). */
@@ -87,6 +88,7 @@ async function tauriApi(): Promise<RotaApi> {
     setAutostart: (on) => invoke("set_autostart", { on }),
     claudeStatus: () => invoke("claude_status"),
     grokStatus: () => invoke("grok_status"),
+    antigravityStatus: () => invoke("antigravity_status"),
     codexStatus: () => invoke("codex_status"),
     getSettings: () => invoke("get_settings"),
     saveSettings: (settings) => invoke("save_settings", { settings }),

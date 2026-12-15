@@ -53,6 +53,14 @@ pub fn running_codex() -> Vec<Session> {
     collect(is_codex, "CODEX_HOME")
 }
 
+// Desktop and CLI can retain the old Google session until restarted.
+pub fn running_agy() -> Vec<Session> {
+    collect(|p| {
+        let name = p.name().to_string_lossy().to_ascii_lowercase();
+        matches!(name.trim_end_matches(".exe"), "agy" | "antigravity" | "antigravity ide")
+    }, "")
+}
+
 fn collect(is_tool: fn(&Process) -> bool, dir_var: &str) -> Vec<Session> {
     let Ok(mut sys) = System::new() else { return vec![] };
     sys.refresh_processes_specifics(
@@ -74,7 +82,7 @@ fn collect(is_tool: fn(&Process) -> bool, dir_var: &str) -> Vec<Session> {
             pid: pid.as_u32(),
             started_at: p.start_time() as i64 * 1000,
             app: app_of(procs, *pid),
-            config_dir: env_var(p, dir_var).filter(|v| !v.is_empty()).map(PathBuf::from),
+            config_dir: (!dir_var.is_empty()).then(|| env_var(p, dir_var)).flatten().filter(|v| !v.is_empty()).map(PathBuf::from),
         })
         .collect()
 }

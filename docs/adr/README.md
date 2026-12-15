@@ -36,3 +36,6 @@ Write one when a change would break a rule in [architecture.md](../architecture.
 | [0017](0017-codex-login-identity-and-renewal-window.md) | Codex: an account is a login; refuse switches only around expiry | Accepted |
 | [0018](0018-offer-to-turn-off-claude-account-dialog.md) | Offer to turn off Claude Code's "another account" check | Accepted |
 | [0019](0019-codex-banked-resets.md) | Codex: show banked resets, use one only when asked | Accepted |
+| [0020](0020-antigravity.md) | Antigravity sign-in and usage through agy | Superseded by 0021 |
+| [0021](0021-antigravity-helper.md) | Switch saved Antigravity sessions through agy-auth | Accepted |
+| [0022](0022-bundled-antigravity-helper.md) | Bundle the Antigravity account helper | Accepted |

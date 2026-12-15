@@ -1,3 +1,9 @@
+## Antigravity accounts
+
+Install the [official Antigravity CLI](https://antigravity.google/docs/install/?tab=cli), then choose **Add account → Antigravity**. Save your current login or sign in with Google. Switch between saved accounts, undo a switch and check usage by model.
+
+Rota includes a patched agy-auth helper for unified credentials. The helper manages local snapshots, a file mirror of the live login and Google quota requests. [Read the storage details](https://github.com/JC-Coder/rota/blob/main/SECURITY.md) before adding an account.
+
 ## Download
 
 | System | File |
@@ -13,5 +19,5 @@ Rota updates itself after this: when a new version is out, it shows **Restart to
 
 **First launch on Windows.** SmartScreen may say "Windows protected your PC". Click **More info → Run anyway**.
 
-**First launch on Linux.** For the `.AppImage`, run `chmod +x Rota_*.AppImage` before launching. Rota stores saved logins in your desktop's Secret Service keyring (GNOME Keyring or KWallet).
+**First launch on Linux.** For the `.AppImage`, run `chmod +x Rota_*.AppImage` before launching. For Claude Code, Grok Build and Codex, Rota stores saved logins in your desktop's Secret Service keyring (GNOME Keyring or KWallet).
 

@@ -2,6 +2,7 @@
 //! every app using the tool's default folder follows the switch.
 
 pub mod alerts;
+pub mod antigravity;
 pub mod api;
 pub mod codex;
 pub mod error;

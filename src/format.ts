@@ -66,6 +66,7 @@ export function loginHealth(a: Account, now = Date.now()): Health {
 }
 
 export function loginText(a: Account, now = Date.now()): string {
+  if (a.tool === "antigravity" && !a.isLive) return "Saved in agy-auth";
   const t = a.refreshExpiresAt;
   if (t == null) return "Signed in";
   const days = (t - now) / DAY;
@@ -79,6 +80,7 @@ export function loginText(a: Account, now = Date.now()): string {
 export function mainLimits(a: Account): UsageLimit[] {
   const ls = a.lastUsage?.limits ?? [];
   if (a.tool === "grok") return ls.slice(0, 1);
+  if (a.tool === "antigravity") return [...ls].sort((a, b) => b.percent - a.percent).slice(0, 2);
   if (a.tool === "codex") return ls.slice(0, 2);
   const session = ls.find((l) => l.kind === "session");
   const week = ls.find((l) => l.kind === "weekly_all");

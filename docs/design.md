@@ -13,7 +13,7 @@ For each account, the app also shows:
 - which email, plan and organization it belongs to
 - how long the login has left before it needs signing in again
 
-Out of scope: the Claude chat app, claude.ai, and tools without a shared login folder. Grok Build was added on 2026-12-05 and Codex on 2026-12-11 (see the last sections).
+Out of scope: the Claude chat app, claude.ai, and tools without a shared login folder. Grok Build was added on 2026-12-05, Codex on 2026-12-11 and Antigravity on 2026-12-15 (see the last sections).
 
 ## 2. The core idea: one shared folder, swap only the login
 
@@ -262,7 +262,6 @@ Each step ends with a check that has to pass before moving on.
 
 ## 11. Later, not now
 
-- other tools (Antigravity) through the same "provider" design
 - running two accounts side by side, for example a per-window account in VS Code (this needs the old folder-per-account mode as an option)
 - usage history charts
 - a CLI companion: `rota-cli switch work`
@@ -354,7 +353,7 @@ Codex is open source (github.com/openai/codex), so its login handling was read f
 - **Banked resets.** `wham/usage` also says how many resets the account has banked. When there are any, Rota reads `wham/rate-limit-reset-credits` for when each one expires, and shows "2 resets · next expires 20 Dec" under the meters, in the card and in the tray panel. If that list fails, the count still shows. An account's details get a Use reset button when a reset is available and a 5-hour, weekly or monthly meter is more than 20% used, since OpenAI only resets a window with less than 80% left. It asks again before sending, because a reset can't be given back, and sends one POST to `.../consume` with a fresh request ID. Rota never uses a reset on its own. See [ADR 0019](adr/0019-codex-banked-resets.md).
 - **Signing in.** `codex login` with `CODEX_HOME` pointed at a temporary folder and file storage forced on. The browser sign-in listens on a fixed local port, so two sign-ins at once fail, and Rota shows Codex's own message.
 - **Running sessions.** A running Codex re-reads `auth.json` before it renews. If the workspace there isn't the one it started with, it refuses to renew, so an old session never spends another account's refresh token. It keeps working on its in-memory access token for up to 10 days and then stops until it's restarted. That's why sessions don't follow a switch until they restart. Rota counts them like the other tools, leaving out any with their own `CODEX_HOME`, and lists the VS Code extension's copy of `codex` and the desktop app's `app-server` among them.
-- **Account in use.** The three tools share one map from tool to account in use, in place of a field each. Older `accounts.json` files are read into it. A Rota that comes before Codex support can't read an `accounts.json` once it holds a Codex account.
+- **Account in use.** All providers share one map from tool to account in use, in place of a field each. Older `accounts.json` files are read into it. A Rota that comes before Codex support can't read an `accounts.json` once it holds a Codex account.
 - **Decisions.** [ADR 0015](adr/0015-codex.md), [0016](adr/0016-openai-endpoints.md), [0017](adr/0017-codex-login-identity-and-renewal-window.md) and [0019](adr/0019-codex-banked-resets.md).
 
 ### Releases and auto-update (2026-12-05)
@@ -370,3 +369,9 @@ Codex is open source (github.com/openai/codex), so its login handling was read f
 - **No tray panel on Linux.** The tray menu is the quick switcher, since AppIndicator sends no click events ([ADR 0013](adr/0013-no-tray-panel-on-linux.md)). **No built-in shortcut on Wayland**: a desktop shortcut that runs Rota does the same job ([ADR 0014](adr/0014-no-global-shortcut-on-wayland.md)).
 - **`latest.json` is now written once** by the release's publish job, so parallel builds can't drop each other's platforms ([ADR 0011](adr/0011-releases-and-signed-updates.md)).
 - From here on, decisions go in [adr/](adr/README.md) and the rules they add up to in [architecture.md](architecture.md).
+
+### Antigravity (2026-12-15)
+
+Rota uses the official agy CLI for Google sign-in and identity checks. The bundled agy-auth helper saves and restores sessions, including available desktop profiles, and queries Google for usage. Rota saves the current session before starting another login, rejects ambiguous matches and verifies the selected account after Switch and Undo. Open clients may need restarting. The card shows the two limits with the highest usage and Details lists every reported model.
+
+See [ADR 0021](adr/0021-antigravity-helper.md) and [ADR 0022](adr/0022-bundled-antigravity-helper.md).

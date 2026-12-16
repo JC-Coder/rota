@@ -51,7 +51,12 @@ async fn run(program: &'static str, args: &[&str]) -> Result<Output> {
             return Err(Failure("The Antigravity helper is missing. Reinstall Rota."));
         }
         let mut helper = tokio::process::Command::new(exe);
-        helper.env("AGY_AUTH_UNIFIED", "1").env("AGY_AUTH_AGY_PATH", &agy);
+        helper.env("AGY_AUTH_AGY_PATH", &agy);
+        // The Windows CLI uses the helper's default Credential Manager entry.
+        #[cfg(windows)]
+        helper.env_remove("AGY_AUTH_UNIFIED");
+        #[cfg(not(windows))]
+        helper.env("AGY_AUTH_UNIFIED", "1");
         helper
     } else {
         tokio::process::Command::new(agy)

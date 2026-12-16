@@ -1,8 +1,6 @@
-## Antigravity accounts
+## Windows fix
 
-Install the [official Antigravity CLI](https://antigravity.google/docs/install/?tab=cli), then choose **Add account → Antigravity**. Save your current login or sign in with Google. Switch between saved accounts, undo a switch and check usage by model.
-
-Rota includes a patched agy-auth helper for unified credentials. The helper manages local snapshots, a file mirror of the live login and Google quota requests. [Read the storage details](https://github.com/JC-Coder/rota/blob/main/SECURITY.md) before adding an account.
+Rota now reads the Antigravity CLI login from the correct Windows Credential Manager entry when you save your current Google session.
 
 ## Download
 

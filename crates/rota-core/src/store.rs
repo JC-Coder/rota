@@ -1,7 +1,7 @@
 //! Rota's own notes about each account (nothing secret): `accounts.json` in the app
 //! data folder.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -82,6 +82,10 @@ pub struct StoreData {
     /// started on.
     #[serde(default)]
     pub switches: Vec<Switch>,
+    /// `account_uuid`s the person removed. Their login can still be the live one, and a
+    /// switch may replace it without asking them to add it back.
+    #[serde(default)]
+    pub removed: BTreeMap<Tool, BTreeSet<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -121,6 +125,10 @@ impl StoreData {
 
     pub fn by_uuid(&self, tool: Tool, uuid: &str) -> Option<&Account> {
         self.accounts.iter().find(|a| a.tool == tool && a.account_uuid == uuid)
+    }
+
+    pub fn was_removed(&self, tool: Tool, uuid: &str) -> bool {
+        self.removed.get(&tool).is_some_and(|r| r.contains(uuid))
     }
 
     pub fn active_id(&self, tool: Tool) -> Option<&str> {

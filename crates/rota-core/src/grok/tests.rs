@@ -217,6 +217,18 @@ async fn switch_saves_the_outgoing_accounts_renewed_login() {
 }
 
 #[tokio::test]
+async fn switch_leaves_a_removed_account_behind() {
+    let e = env();
+    let a = e.rota.add_grok_from_sign_in("Work", "teal", sign_in("A", "a")).await.unwrap();
+    let b = e.rota.add_grok_from_sign_in("Home", "rose", sign_in("B", "b")).await.unwrap();
+    e.rota.switch(&a.id).await.unwrap();
+    e.rota.remove(&a.id).await.unwrap();
+
+    e.rota.switch(&b.id).await.unwrap();
+    assert_eq!(e.live_refresh(), "ref-b");
+}
+
+#[tokio::test]
 async fn switch_refuses_to_overwrite_an_unknown_login() {
     let e = env();
     let a = e.rota.add_grok_from_sign_in("Work", "teal", sign_in("A", "a")).await.unwrap();

@@ -52,8 +52,8 @@ pub enum SyncOutcome {
 #[derive(Debug, Clone, PartialEq)]
 enum Owner {
     Known(String),
-    Unknown { email: String },
-    /// Expired beyond renewal, so nothing worth keeping.
+    Unknown { uuid: Option<String>, email: String },
+    /// Can't be renewed, so nothing worth keeping.
     Dead,
 }
 
@@ -193,7 +193,7 @@ impl<A: Api, G: GrokApi, C: CodexApi> Rota<A, G, C> {
         let login = live::read_login(source)?.ok_or_else(|| Error::LoginFailed("that folder has no Claude login".into()))?;
         let oauth_account =
             live::read_oauth_account(source)?.ok_or_else(|| Error::LoginFailed("that folder has no account info".into()))?;
-        if login::refresh_expires_at(&login).is_some_and(|t| t <= login::now_ms()) {
+        if login::is_dead(&login, login::now_ms()) {
             return Err(Error::Unauthorized);
         }
         self.add_from_sign_in(name, color, SignIn { login, oauth_account }).await
@@ -255,7 +255,7 @@ impl<A: Api, G: GrokApi, C: CodexApi> Rota<A, G, C> {
     pub async fn remove(&self, id: &str) -> Result<()> {
         let _g = self.lock.lock().await;
         let mut data = self.store.load()?;
-        let tool = data.get(id)?.tool;
+        let Account { tool, account_uuid, .. } = data.get(id)?.clone();
         if tool != Tool::Antigravity {
             self.vault.delete(id)?;
         }
@@ -266,6 +266,9 @@ impl<A: Api, G: GrokApi, C: CodexApi> Rota<A, G, C> {
         match tool {
             Tool::Claude => {}
             Tool::Grok | Tool::Codex | Tool::Antigravity => data.switches.retain(|w| w.id != id),
+        }
+        if tool != Tool::Antigravity {
+            data.removed.entry(tool).or_default().insert(account_uuid);
         }
         self.store.save(&data)
     }
@@ -300,7 +303,8 @@ impl<A: Api, G: GrokApi, C: CodexApi> Rota<A, G, C> {
                         return Ok(target);
                     }
                 }
-                (Owner::Unknown { email }, _) => return Err(Error::UnknownLiveLogin { email, tool: Tool::Claude }),
+                (Owner::Unknown { uuid: Some(uuid), .. }, _) if data.was_removed(Tool::Claude, &uuid) => {}
+                (Owner::Unknown { email, .. }, _) => return Err(Error::UnknownLiveLogin { email, tool: Tool::Claude }),
                 (Owner::Dead, _) => {}
             }
         }
@@ -322,7 +326,7 @@ impl<A: Api, G: GrokApi, C: CodexApi> Rota<A, G, C> {
         let (owner, changed) = self.identify(&data, &live_login).await?;
         let owner = match owner {
             Owner::Known(o) => o,
-            Owner::Unknown { email } => return Ok(SyncOutcome::UnknownLogin { email, tool: Tool::Claude }),
+            Owner::Unknown { email, .. } => return Ok(SyncOutcome::UnknownLogin { email, tool: Tool::Claude }),
             Owner::Dead => return Ok(SyncOutcome::Unchanged),
         };
         if changed {
@@ -415,7 +419,7 @@ impl<A: Api, G: GrokApi, C: CodexApi> Rota<A, G, C> {
     // ---------- internals ----------
 
     fn saved_login(&self, id: &str) -> Result<Option<Value>> {
-        Ok(self.vault.get(id)?.and_then(|s| serde_json::from_str(&s).ok()))
+        Ok(self.vault.get(id)?.and_then(|s| serde_json::from_str(&s).ok()).filter(|l| login::refresh_token(l).is_some()))
     }
 
     fn save_login(&self, data: &mut StoreData, id: &str, l: &Value) -> Result<()> {
@@ -452,7 +456,7 @@ impl<A: Api, G: GrokApi, C: CodexApi> Rota<A, G, C> {
                 Ok(p) => {
                     return Ok(match data.by_uuid(Tool::Claude, &p.account.uuid) {
                         Some(a) => (Owner::Known(a.id.clone()), true),
-                        None => (Owner::Unknown { email: p.account.email }, true),
+                        None => (Owner::Unknown { uuid: Some(p.account.uuid), email: p.account.email }, true),
                     });
                 }
                 Err(Error::Unauthorized) => {}
@@ -460,7 +464,7 @@ impl<A: Api, G: GrokApi, C: CodexApi> Rota<A, G, C> {
             }
         }
         // Can't ask (expired or offline-ish). Fall back to the identity block.
-        if login::refresh_expires_at(live_login).is_some_and(|t| t <= login::now_ms()) {
+        if login::is_dead(live_login, login::now_ms()) {
             return Ok((Owner::Dead, false));
         }
         let acct = live::read_oauth_account(&self.paths)?;
@@ -468,7 +472,7 @@ impl<A: Api, G: GrokApi, C: CodexApi> Rota<A, G, C> {
         Ok(match uuid.as_deref().and_then(|u| data.by_uuid(Tool::Claude, u)) {
             Some(a) => (Owner::Known(a.id.clone()), true),
             None => (
-                Owner::Unknown { email: acct.as_ref().and_then(email_of).unwrap_or_else(|| "unknown".into()) },
+                Owner::Unknown { uuid, email: acct.as_ref().and_then(email_of).unwrap_or_else(|| "unknown".into()) },
                 true,
             ),
         })

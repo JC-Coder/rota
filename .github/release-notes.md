@@ -1,6 +1,9 @@
-## Windows fix
+## Switching fix
 
-Rota now reads the Antigravity CLI login from the correct Windows Credential Manager entry when you save your current Google session.
+- Removing the account you're using no longer blocks switching to another one.
+- A Claude login that was signed out or can't be renewed no longer blocks switching or replaces a saved login.
+
+If you removed an account before this version and switching is still blocked, add that account again and switch. You can then remove it.
 
 ## Download
 

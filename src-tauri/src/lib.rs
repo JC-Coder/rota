@@ -290,7 +290,7 @@ async fn find_importable(state: State<'_, AppState>) -> Result<Vec<Importable>, 
     for (dir, suggested) in dirs_found {
         let paths = paths_for(&dir)?;
         let (Ok(Some(l)), Ok(Some(acct))) = (live::read_login(&paths), live::read_oauth_account(&paths)) else { continue };
-        if rota_core::login::refresh_expires_at(&l).is_some_and(|t| t <= now) {
+        if rota_core::login::is_dead(&l, now) {
             continue;
         }
         let Some(uuid) = rota_core::uuid_of(&acct) else { continue };

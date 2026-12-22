@@ -10,7 +10,7 @@ pub fn access_token(login: &Value) -> Option<&str> {
 }
 
 pub fn refresh_token(login: &Value) -> Option<&str> {
-    login.get("refreshToken")?.as_str()
+    login.get("refreshToken")?.as_str().filter(|t| !t.is_empty())
 }
 
 /// When the short key runs out (ms since epoch).
@@ -34,6 +34,11 @@ pub fn scopes(login: &Value) -> Vec<String> {
 /// True if the short key is missing or runs out within `margin_ms`.
 pub fn needs_refresh(login: &Value, now_ms: i64, margin_ms: i64) -> bool {
     expires_at(login).is_none_or(|t| t <= now_ms + margin_ms)
+}
+
+/// True if only a new sign-in helps. Signed-out logins can keep their block with empty keys.
+pub fn is_dead(login: &Value, now_ms: i64) -> bool {
+    refresh_token(login).is_none() || refresh_expires_at(login).is_some_and(|t| t <= now_ms)
 }
 
 pub fn same_login(a: &Value, b: &Value) -> bool {

@@ -174,6 +174,39 @@ async fn switch_saves_the_outgoing_accounts_renewed_login() {
 }
 
 #[tokio::test]
+async fn switch_leaves_a_removed_account_behind() {
+    // The second round has an expired key, so only the identity block says whose it is.
+    for expires in [FAR, 0] {
+        let e = env();
+        let a = e.rota.add_from_sign_in("Work", "teal", sign_in("a", "A")).await.unwrap();
+        let b = e.rota.add_from_sign_in("Home", "rose", sign_in("b", "B")).await.unwrap();
+        e.rota.switch(&a.id).await.unwrap();
+        live::write_login(&e.paths, &login_json("a", expires)).unwrap();
+        e.rota.remove(&a.id).await.unwrap();
+
+        e.rota.switch(&b.id).await.unwrap();
+        assert_eq!(read(e.paths.credentials_file().unwrap())["claudeAiOauth"]["refreshToken"], "ref-b");
+    }
+}
+
+#[tokio::test]
+async fn a_login_without_keys_never_blocks_a_switch_or_replaces_a_saved_one() {
+    let e = env();
+    let a = e.rota.add_from_sign_in("Work", "teal", sign_in("a", "A")).await.unwrap();
+    let blank = json!({"accessToken": "", "refreshToken": "", "expiresAt": 0});
+
+    live::write_login(&e.paths, &blank).unwrap();
+    live::write_oauth_account(&e.paths, &acct_json("Z")).unwrap();
+    assert!(matches!(e.rota.import_live("", "rose").await.unwrap_err(), Error::Unauthorized));
+    e.rota.switch(&a.id).await.unwrap();
+
+    live::write_login(&e.paths, &blank).unwrap();
+    assert_eq!(e.rota.sync_live().await.unwrap(), SyncOutcome::Unchanged);
+    e.rota.switch(&a.id).await.unwrap();
+    assert_eq!(read(e.paths.credentials_file().unwrap())["claudeAiOauth"]["refreshToken"], "ref-a");
+}
+
+#[tokio::test]
 async fn switch_refuses_to_overwrite_an_unknown_login() {
     let e = env();
     let a = e.rota.add_from_sign_in("Work", "teal", sign_in("a", "A")).await.unwrap();

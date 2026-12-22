@@ -108,18 +108,21 @@ impl<A: Api, G: GrokApi, C: CodexApi> Rota<A, G, C> {
         let snap = live::snapshot(&self.codex_paths)?;
         let mut already_live = false;
         if let Some(current) = live::read_login(&self.codex_paths)? {
-            let Some(owner) = self.codex_owner(&data, &current)? else {
+            let owner = self.codex_owner(&data, &current)?;
+            if owner.is_none() && !live::account_id(&current).is_some_and(|u| data.was_removed(Tool::Codex, u)) {
                 let email = live::email(&current).unwrap_or_else(|| "unknown".into());
                 return Err(Error::UnknownLiveLogin { email, tool: Tool::Codex });
-            };
-            already_live = owner == id;
+            }
+            already_live = owner.as_deref() == Some(id);
             if !already_live && live::in_renewal_window(&current, now_ms()) {
                 let running = self.running_codex().await;
                 if renewal_in_flight(&current, now_ms(), &running, &self.codex_paths.home) {
                     return Err(Error::CodexRenewing);
                 }
             }
-            if live::renewed(self.saved_codex_login(&owner)?.as_ref(), &current) {
+            if let Some(owner) = owner
+                && live::renewed(self.saved_codex_login(&owner)?.as_ref(), &current)
+            {
                 self.save_codex_login(&mut data, &owner, &current)?;
                 follow_workspace(&mut data, &owner, &current);
             }

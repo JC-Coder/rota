@@ -2,6 +2,8 @@
 
 Status: Accepted · 2026-11-27
 
+Amended by [0023](0023-switch-away-from-removed-accounts.md) for accounts removed from Rota.
+
 ## Context
 
 Sessions that started before a switch still hold the old account. When one of them renews its login, it writes the old account back into the live file. That silently switches everyone back, and the old account's newest key then exists only in that file.

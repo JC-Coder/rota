@@ -88,17 +88,19 @@ impl<A: Api, G: GrokApi, C: CodexApi> Rota<A, G, C> {
         let lock = live::acquire(&self.grok_paths).await?;
         let snap = live::snapshot(&self.grok_paths)?;
         let mut already_live = false;
-        if let Some(current) = live::read_session(&self.grok_paths)? {
+        if let Some(current) = live::read_session(&self.grok_paths)?.filter(|s| live::primary(s).is_some_and(live::has_login)) {
             let entry = live::primary(&current);
-            let owner = entry.and_then(live::user_id).and_then(|u| data.by_uuid(Tool::Grok, u)).map(|a| a.id.clone());
-            let Some(owner) = owner else {
+            let uid = entry.and_then(live::user_id);
+            let owner = uid.and_then(|u| data.by_uuid(Tool::Grok, u)).map(|a| a.id.clone());
+            if let Some(owner) = owner {
+                if live::renewed(self.saved_session(&owner)?.as_ref(), &current) {
+                    self.save_session(&mut data, &owner, &current)?;
+                }
+                already_live = owner == id;
+            } else if !uid.is_some_and(|u| data.was_removed(Tool::Grok, u)) {
                 let email = entry.and_then(live::email).unwrap_or("unknown").to_string();
                 return Err(Error::UnknownLiveLogin { email, tool: Tool::Grok });
-            };
-            if live::renewed(self.saved_session(&owner)?.as_ref(), &current) {
-                self.save_session(&mut data, &owner, &current)?;
             }
-            already_live = owner == id;
         }
 
         if !already_live {

@@ -39,3 +39,4 @@ Write one when a change would break a rule in [architecture.md](../architecture.
 | [0020](0020-antigravity.md) | Antigravity sign-in and usage through agy | Superseded by 0021 |
 | [0021](0021-antigravity-helper.md) | Switch saved Antigravity sessions through agy-auth | Accepted |
 | [0022](0022-bundled-antigravity-helper.md) | Bundle the Antigravity account helper | Accepted |
+| [0023](0023-switch-away-from-removed-accounts.md) | A switch may replace the login of a removed account | Accepted |

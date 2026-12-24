@@ -125,7 +125,7 @@ async fn run() -> Result<(), Error> {
             }
         }
         "remove" => {
-            rota.remove(&find(&arg(1))?).await?;
+            rota.remove(&find(&arg(1))?, false).await?;
             println!("removed");
         }
         other => eprintln!("unknown command {other:?}"),

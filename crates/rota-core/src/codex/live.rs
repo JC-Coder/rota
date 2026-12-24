@@ -317,6 +317,39 @@ pub fn write_login(_lock: &AuthLock, paths: &CodexPaths, login: &Login) -> Resul
     atomic_write(&target, &bytes)
 }
 
+// A workspace can contain multiple logins. Require the exact saved session as well.
+pub(crate) async fn sign_out(paths: &CodexPaths, workspace: &str, saved: &Login) -> Result<()> {
+    let lock = acquire(paths).await?;
+    check_storage(paths)?;
+    let snap = snapshot(paths)?;
+    let mut auth = read_auth(paths)?.ok_or(Error::LoginChanged)?;
+    if account_id(&auth) != Some(workspace) || !same_login(&auth, saved) {
+        return Err(Error::LoginChanged);
+    }
+    for key in LOGIN_KEYS {
+        auth.remove(key);
+    }
+    auth.remove("auth_mode");
+    // Codex treats even an empty JSON object as signed in. Never discard other data
+    // or silently activate an API key by removing only the ChatGPT fields.
+    if auth.iter().any(|(key, value)| key != "OPENAI_API_KEY" || !value.is_null()) {
+        return Err(Error::Message(
+            "Codex's login file contains other data. Use Remove from Rota to keep it intact.".into(),
+        ));
+    }
+    let target = paths.auth_target();
+    check_replaceable(&target)?;
+    fs::remove_file(&target).map_err(io_err(&target))?;
+    match snapshot(paths) {
+        Ok(None) => Ok(()),
+        Ok(Some(_)) => Err(Error::LoginChanged),
+        Err(_) => {
+            restore(&lock, paths, snap.as_deref())?;
+            Err(Error::SignOutFailed)
+        }
+    }
+}
+
 /// Raw contents of `auth.json`, kept so a failed switch can put it back exactly.
 pub fn snapshot(paths: &CodexPaths) -> Result<Option<Vec<u8>>> {
     let path = paths.auth_file();

@@ -2,6 +2,8 @@
 
 Status: Accepted · 2026-11-27
 
+Amended by [0024](0024-stable-macos-keychain-helper.md) for saved logins in macOS release builds.
+
 ## Context
 
 On a Mac, Claude Code keeps its login in the Keychain as a generic password: service `Claude Code-credentials` (plus `-<first 8 hex of sha256(dir)>` for a custom folder), account `$USER`. Long values are split into `#m` and `#0..n` items. Writing that item through the Keychain API would add Rota to its access list and trigger "allow access" prompts.

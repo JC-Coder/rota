@@ -57,7 +57,9 @@ cargo clippy --workspace -- -D warnings
 pnpm build
 ```
 
-On a Mac, the core tests include Keychain round trips that write and delete their own test items.
+On a Mac, the core tests include Keychain round trips that write and delete their own test items. After running `scripts/mac-signing-cert.sh`, run `scripts/test-mac-keychain.sh` to check two signed caller builds, a long disposable login stored in one item and rejected callers and helpers. The CLI and debug builds still use Keychain directly.
+
+Release builds reuse the signed universal helper from the tag pinned in `scripts/build-mac-keychain.sh`. For an intentional helper update, set that tag to the upcoming release, test both architectures and expect another round of permissions. A missing or invalid pinned helper blocks packaging. Local builds cache the signed helper under `src-tauri/binaries`.
 
 ## Pull requests
 

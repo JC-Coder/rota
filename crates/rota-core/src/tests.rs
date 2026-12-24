@@ -34,6 +34,9 @@ impl FakeApi {
 impl Api for FakeApi {
     async fn refresh(&self, refresh_token: &str, _scopes: &[String]) -> crate::Result<TokenResponse> {
         self.refreshes.lock().unwrap().push(refresh_token.into());
+        if refresh_token == "ref-rejected" {
+            return Err(Error::Unauthorized);
+        }
         Ok(TokenResponse {
             access_token: format!("{refresh_token}-acc2"),
             refresh_token: Some(format!("{refresh_token}-2")),
@@ -182,7 +185,7 @@ async fn switch_leaves_a_removed_account_behind() {
         let b = e.rota.add_from_sign_in("Home", "rose", sign_in("b", "B")).await.unwrap();
         e.rota.switch(&a.id).await.unwrap();
         live::write_login(&e.paths, &login_json("a", expires)).unwrap();
-        e.rota.remove(&a.id).await.unwrap();
+        e.rota.remove(&a.id, false).await.unwrap();
 
         e.rota.switch(&b.id).await.unwrap();
         assert_eq!(read(e.paths.credentials_file().unwrap())["claudeAiOauth"]["refreshToken"], "ref-b");
@@ -251,6 +254,35 @@ async fn watcher_saves_a_normal_renewal() {
     live::write_login(&e.paths, &login_json("a5", FAR)).unwrap();
     assert_eq!(e.rota.sync_live().await.unwrap(), SyncOutcome::Saved { account_id: a.id.clone() });
     assert_eq!(e.rota.sync_live().await.unwrap(), SyncOutcome::Unchanged);
+}
+
+#[tokio::test]
+async fn switch_renews_an_expired_target_before_making_it_live() {
+    let e = env();
+    let a = e.rota.add_from_sign_in("Work", "teal", SignIn { login: login_json("a", 0), oauth_account: acct_json("A") }).await.unwrap();
+    let b = e.rota.add_from_sign_in("Home", "rose", sign_in("b", "B")).await.unwrap();
+    e.rota.switch(&b.id).await.unwrap();
+
+    let switched = e.rota.switch(&a.id).await.unwrap();
+    assert!(switched.login_expires_at.unwrap() > crate::login::now_ms());
+    assert_eq!(read(e.paths.credentials_file().unwrap())["claudeAiOauth"]["refreshToken"], "ref-a-2");
+    e.rota.switch(&b.id).await.unwrap();
+    e.rota.switch(&a.id).await.unwrap();
+    assert_eq!(*e.rota_api().refreshes.lock().unwrap(), vec!["ref-a"]);
+}
+
+#[tokio::test]
+async fn rejected_renewal_leaves_the_current_login_intact() {
+    let e = env();
+    let a = e.rota.add_from_sign_in("Work", "teal", SignIn { login: login_json("rejected", 0), oauth_account: acct_json("A") }).await.unwrap();
+    let b = e.rota.add_from_sign_in("Home", "rose", sign_in("b", "B")).await.unwrap();
+    e.rota.switch(&b.id).await.unwrap();
+    let before = read(e.paths.credentials_file().unwrap());
+    let identity = read(&e.paths.global_config);
+
+    assert!(matches!(e.rota.switch(&a.id).await, Err(Error::Unauthorized)));
+    assert_eq!(read(e.paths.credentials_file().unwrap()), before);
+    assert_eq!(read(&e.paths.global_config), identity);
 }
 
 #[tokio::test]
@@ -334,4 +366,116 @@ fn antigravity_rejects_ambiguous_accounts_and_mismatched_quota() {
     let usage = parse_usage(&quota, "acct_ab", email).unwrap();
     assert_eq!(usage.limits[0].percent, 75.0);
     assert_eq!(usage.limits[0].resets_at, None);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn missing_keychain_helper_fails_closed_for_every_operation() {
+    use crate::mac_vault::MacVault;
+    use crate::vault::Vault;
+
+    let dir = tempfile::tempdir().unwrap();
+    let vault = MacVault {
+        helper: dir.path().join("missing"),
+        certificate: "0000000000000000000000000000000000000000",
+    };
+    let id = uuid::Uuid::new_v4().to_string();
+    assert!(matches!(vault.get(&id), Err(Error::Vault(_))));
+    let error = vault.set(&id, "private fixture").unwrap_err();
+    assert!(!error.to_string().contains("private fixture"));
+    assert!(matches!(vault.delete(&id), Err(Error::Vault(_))));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn incomplete_keychain_login_preserves_manifest_and_remaining_pieces() {
+    use crate::vault::{KeyringVault, Vault};
+
+    let service = "RotaTest-incomplete-login";
+    let id = uuid::Uuid::new_v4().to_string();
+    let vault = KeyringVault::new(service);
+    let main = keyring::Entry::new(service, &format!("account:{id}")).unwrap();
+    let first = keyring::Entry::new(service, &format!("account:{id}#0")).unwrap();
+    first.set_password("first piece").unwrap();
+    main.set_password("rota-pieces:2").unwrap();
+
+    assert!(matches!(vault.get(&id), Err(Error::Vault(_))));
+    assert_eq!(main.get_password().unwrap(), "rota-pieces:2");
+    assert_eq!(first.get_password().unwrap(), "first piece");
+    vault.delete(&id).unwrap();
+}
+
+#[tokio::test]
+async fn remove_and_sign_out_clears_only_claude_account_fields() {
+    let e = env();
+    let a = e.rota.add_from_sign_in("Work", "teal", sign_in("a", "A")).await.unwrap();
+    e.rota.switch(&a.id).await.unwrap();
+    e.rota.remove(&a.id, true).await.unwrap();
+
+    assert_eq!(read(e.paths.credentials_file().unwrap()), json!({"mcpOAuth":{"slack":{"accessToken":"keep-me"}}}));
+    assert_eq!(read(&e.paths.global_config), json!({"projects":{"p":1}}));
+    assert!(e.rota.list().unwrap().is_empty());
+    assert!(e.rota.vault.get(&a.id).unwrap().is_none());
+}
+
+#[tokio::test]
+async fn sign_out_refuses_inactive_or_externally_changed_claude_logins() {
+    let e = env();
+    let a = e.rota.add_from_sign_in("Work", "teal", sign_in("a", "A")).await.unwrap();
+    let b = e.rota.add_from_sign_in("Home", "rose", sign_in("b", "B")).await.unwrap();
+    e.rota.switch(&a.id).await.unwrap();
+    assert!(matches!(e.rota.remove(&b.id, true).await, Err(Error::LoginChanged)));
+    live::write_login(&e.paths, &login_json("b", FAR)).unwrap();
+    assert!(matches!(e.rota.remove(&a.id, true).await, Err(Error::LoginChanged)));
+    assert_eq!(live::read_login(&e.paths).unwrap(), Some(login_json("b", FAR)));
+    assert_eq!(e.rota.list().unwrap().len(), 2);
+    assert!(e.rota.vault.get(&a.id).unwrap().is_some());
+    e.rota.remove(&a.id, false).await.unwrap();
+    assert_eq!(live::read_login(&e.paths).unwrap(), Some(login_json("b", FAR)));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn antigravity_removal_checks_identity_and_verifies_logout() {
+    use std::os::unix::fs::PermissionsExt;
+
+    // Isolate PATH in a child test process so no other tests can pick up the fake CLI.
+    let Ok(dir) = std::env::var("ROTA_AGY_TEST_DIR") else {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("agy");
+        fs::write(&script, r#"#!/bin/sh
+case "$*" in
+  "login --status")
+    if [ -f "$ROTA_AGY_TEST_DIR/out" ]; then echo "not signed in"; exit 1; fi
+    read email < "$ROTA_AGY_TEST_DIR/email"
+    echo "Signed in as $email";;
+  logout)
+    touch "$ROTA_AGY_TEST_DIR/called"
+    if [ -f "$ROTA_AGY_TEST_DIR/allow" ]; then touch "$ROTA_AGY_TEST_DIR/out"; fi;;
+  *) exit 2;;
+esac
+"#).unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::antigravity_removal_checks_identity_and_verifies_logout"])
+            .env("ROTA_AGY_TEST_DIR", dir.path())
+            .env("PATH", format!("{}:/usr/bin:/bin", dir.path().display()))
+            .status().unwrap();
+        assert!(status.success());
+        return;
+    };
+    let dir = std::path::Path::new(&dir);
+    assert_eq!(crate::antigravity::find_agy(), Some(dir.join("agy")));
+    let e = env();
+    let a = e.rota.save_agy(None, "Work", "teal", "work@example.com".into()).await.unwrap();
+    fs::write(dir.join("email"), "other@example.com\n").unwrap();
+    assert!(matches!(e.rota.remove(&a.id, true).await, Err(Error::LoginChanged)));
+    assert!(!dir.join("called").exists());
+    fs::write(dir.join("email"), "work@example.com\n").unwrap();
+    assert!(matches!(e.rota.remove(&a.id, true).await, Err(Error::SignOutFailed)));
+    assert!(dir.join("called").exists());
+    assert!(e.rota.store().load().unwrap().get(&a.id).is_ok());
+    fs::write(dir.join("allow"), "").unwrap();
+    e.rota.remove(&a.id, true).await.unwrap();
+    assert!(e.rota.list().unwrap().is_empty());
 }

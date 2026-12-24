@@ -2,6 +2,8 @@
 
 Status: Accepted · 2026-11-27
 
+Amended by [0025](0025-one-keychain-item-per-macos-login.md) for the macOS saved login format.
+
 ## Context
 
 On Windows and Linux, Claude Code keeps its login in a plain-text file. Rota holds several accounts' long-lived keys at once, so it must not add more plain-text copies. The UI runs in a webview, which is the part most exposed to injected content.

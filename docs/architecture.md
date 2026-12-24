@@ -51,7 +51,7 @@ For Antigravity, the helper owns credential storage (including a live file mirro
 
 | What | Mac | Windows | Linux |
 |---|---|---|---|
-| Saved logins (service `Rota`, item `account:<id>`, plus `account:<id>#<n>` pieces for long ones) | Keychain | Credential Manager | Secret Service (GNOME Keyring, KWallet) |
+| Saved logins (service `Rota`, item `account:<id>`, plus `account:<id>#<n>` pieces for long ones on Windows and Linux) | [One Keychain item per login](adr/0025-one-keychain-item-per-macos-login.md) through the [signed helper](adr/0024-stable-macos-keychain-helper.md) in release builds | Credential Manager | Secret Service (GNOME Keyring, KWallet) |
 | `accounts.json`, `settings.json`, `notified.json` | `~/Library/Application Support/Rota/` | `%APPDATA%\Rota\` | `~/.local/share/Rota/` |
 | Claude Code's live login | Keychain item `Claude Code-credentials`, account `$USER` | `~/.claude/.credentials.json` → `claudeAiOauth` | `~/.claude/.credentials.json` → `claudeAiOauth` |
 | Claude Code account details | `~/.claude.json` → `oauthAccount` | same | same |

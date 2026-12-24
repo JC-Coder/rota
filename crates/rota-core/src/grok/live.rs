@@ -124,6 +124,22 @@ pub fn write_session(_lock: &AuthLock, paths: &GrokPaths, session: &Session) -> 
     atomic_write(&paths.auth_file(), &bytes)
 }
 
+// A Grok session can span several scopes. Never clear another user's scope.
+pub(crate) async fn sign_out(paths: &GrokPaths, uuid: &str) -> Result<()> {
+    let lock = acquire(paths).await?;
+    let snap = snapshot(paths)?;
+    let session = read_session(paths)?.ok_or(Error::LoginChanged)?;
+    if session.values().any(|entry| user_id(entry) != Some(uuid)) {
+        return Err(Error::LoginChanged);
+    }
+    write_session(&lock, paths, &Session::new())?;
+    if !matches!(read_session(paths), Ok(None)) {
+        restore(&lock, paths, snap.as_deref())?;
+        return Err(Error::SignOutFailed);
+    }
+    Ok(())
+}
+
 /// Raw contents of `auth.json`, kept so a failed switch can put it back exactly.
 pub fn snapshot(paths: &GrokPaths) -> Result<Option<Vec<u8>>> {
     let path = paths.auth_file();

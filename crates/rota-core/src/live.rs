@@ -191,6 +191,35 @@ pub fn write_oauth_account(paths: &ClaudePaths, account: &Value) -> Result<()> {
     write_object(&paths.global_config, &obj)
 }
 
+// Check both halves of Claude's identity before clearing only the account-specific fields.
+pub(crate) fn sign_out(paths: &ClaudePaths, uuid: &str, saved: &Value) -> Result<()> {
+    let snap = snapshot(paths)?;
+    let mut creds = read_creds(&paths.credentials)?.ok_or(Error::LoginChanged)?;
+    let mut config = read_object(&paths.global_config)?.ok_or(Error::LoginChanged)?;
+    let login = creds.remove(LOGIN_KEY).ok_or(Error::LoginChanged)?;
+    if !crate::login::same_login(&login, saved)
+        || config.remove(ACCOUNT_KEY).and_then(|a| crate::uuid_of(&a)).as_deref() != Some(uuid)
+        || login.get("accountUuid").and_then(Value::as_str).is_some_and(|id| id != uuid)
+    {
+        return Err(Error::LoginChanged);
+    }
+    for key in ACCOUNT_CACHE_KEYS {
+        config.remove(*key);
+    }
+    let attempt = (|| {
+        write_cred_bytes(&paths.credentials, &serde_json::to_vec(&creds).expect("JSON map"))?;
+        write_object(&paths.global_config, &config)?;
+        if read_login(paths)?.is_some() || read_oauth_account(paths)?.is_some() {
+            return Err(Error::SignOutFailed);
+        }
+        Ok(())
+    })();
+    if attempt.is_err() {
+        restore(paths, &snap)?;
+    }
+    attempt
+}
+
 /// Remove the credentials entirely (used to clean up after a temporary sign-in).
 pub fn delete_credentials(store: &CredStore) -> Result<()> {
     match store {

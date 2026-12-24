@@ -4,6 +4,8 @@ Status: Accepted · 2026-12-22
 
 Amends [0006](0006-watch-the-live-login.md). The rest of 0006 still holds.
 
+Amended by [0026](0026-optional-local-sign-out.md) for explicit local sign-out.
+
 ## Context
 
 0006 says Rota never overwrites the login of an account it doesn't know. Removing an account from Rota doesn't sign it out, so removing the account in use turned its login into an unknown one. Every later switch was then refused with "add it first so it isn't lost", even though the person had just removed it.

@@ -8,7 +8,7 @@ export interface RotaApi {
   cancelSignIn(): Promise<void>;
   relink(id: string): Promise<Account>;
   update(id: string, name?: string, color?: AccountColor): Promise<Account>;
-  remove(id: string): Promise<void>;
+  remove(id: string, signOut: boolean): Promise<void>;
   refreshUsage(id: string): Promise<void>;
   /** Spends one of a Codex account's banked resets and resolves with what happened.
    * It can't be undone, so only call it after the person confirms. */
@@ -78,7 +78,7 @@ async function tauriApi(): Promise<RotaApi> {
     cancelSignIn: () => invoke("cancel_sign_in"),
     relink: (id) => invoke("relink_account", { id }),
     update: (id, name, color) => invoke("update_account", { id, name, color }),
-    remove: (id) => invoke("remove_account", { id }),
+    remove: (id, signOut) => invoke("remove_account", { id, signOut }),
     refreshUsage: (id) => invoke("refresh_usage", { id }),
     useReset: (id) => invoke("use_reset", { id }),
     findImportable: () => invoke("find_importable"),

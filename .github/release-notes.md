@@ -1,9 +1,11 @@
-## Switching fix
+## Fewer Keychain prompts and local sign-out
 
-- Removing the account you're using no longer blocks switching to another one.
-- A Claude login that was signed out or can't be renewed no longer blocks switching or replaces a saved login.
+- **Mac:** app updates no longer ask for Keychain access again for every saved login. Rota now reads them through a small signed helper that stays the same between updates.
+- **Mac:** each saved login is now one Keychain item. Older versions split long logins into several, and macOS asked about each one.
+- Removing the account you're using now offers **Remove and sign out**, which also signs that tool out on this computer. **Remove from Rota** still leaves it signed in.
+- Switching to a Claude account renews its login first if it has expired. If the renewal fails, your current login stays in place.
 
-If you removed an account before this version and switching is still blocked, add that account again and switch. You can then remove it.
+**After this update on a Mac**, macOS may ask for permission several times while Rota converts your saved logins. Choose **Always Allow** each time.
 
 ## Download
 

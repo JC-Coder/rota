@@ -23,6 +23,18 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test -p rota-core
+      - name: Check signed Keychain access across app builds
+        if: runner.os == 'macOS'
+        run: |
+          kc="$RUNNER_TEMP/rota-test.keychain-db"
+          password=$(openssl rand -hex 16)
+          security create-keychain -p "$password" "$kc"
+          security unlock-keychain -p "$password" "$kc"
+          security list-keychains -d user -s "$kc"
+          security default-keychain -d user -s "$kc"
+          scripts/mac-signing-cert.sh
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$kc" >/dev/null
+          scripts/test-mac-keychain.sh
 
   linux:
     name: Linux app check

@@ -222,7 +222,7 @@ async fn switch_leaves_a_removed_account_behind() {
     let a = e.rota.add_grok_from_sign_in("Work", "teal", sign_in("A", "a")).await.unwrap();
     let b = e.rota.add_grok_from_sign_in("Home", "rose", sign_in("B", "b")).await.unwrap();
     e.rota.switch(&a.id).await.unwrap();
-    e.rota.remove(&a.id).await.unwrap();
+    e.rota.remove(&a.id, false).await.unwrap();
 
     e.rota.switch(&b.id).await.unwrap();
     assert_eq!(e.live_refresh(), "ref-b");
@@ -420,7 +420,7 @@ async fn removing_a_grok_account_clears_its_active_marker_and_switches() {
     let e = env();
     let a = e.rota.add_grok_from_sign_in("Work", "teal", sign_in("A", "a")).await.unwrap();
     e.rota.switch(&a.id).await.unwrap();
-    e.rota.remove(&a.id).await.unwrap();
+    e.rota.remove(&a.id, false).await.unwrap();
     let data = e.rota.store().load().unwrap();
     assert!(data.active_id(Tool::Grok).is_none() && data.switches.is_empty());
     assert!(e.vault.get(&a.id).unwrap().is_none());
@@ -598,4 +598,31 @@ fn switches_for_keeps_each_tools_switches_apart() {
     data.record_switch("c", 3);
     assert_eq!(data.switches_for(Tool::Claude).iter().map(|w| w.at).collect::<Vec<_>>(), [1, 3]);
     assert_eq!(data.switches_for(Tool::Grok).iter().map(|w| w.at).collect::<Vec<_>>(), [2]);
+}
+
+#[tokio::test]
+async fn remove_and_sign_out_preserves_the_grok_api_key() {
+    let e = env();
+    let a = e.rota.add_grok_from_sign_in("Work", "teal", sign_in("A", "a")).await.unwrap();
+    e.rota.switch(&a.id).await.unwrap();
+    e.rota.remove(&a.id, true).await.unwrap();
+    assert_eq!(e.auth(), json!({"xai::api_key":{"key":"xai-plain-key"}}));
+    assert!(e.vault.get(&a.id).unwrap().is_none());
+    assert!(e.rota.list().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn sign_out_refuses_mixed_grok_identities() {
+    let e = env();
+    let a = e.rota.add_grok_from_sign_in("Work", "teal", sign_in("A", "a")).await.unwrap();
+    e.rota.switch(&a.id).await.unwrap();
+    let mut mixed = session("A", "a", FAR);
+    mixed.insert("other".into(), entry("B", "b", FAR));
+    e.write_live(&mixed).await;
+    let before = e.auth();
+    assert!(matches!(e.rota.remove(&a.id, true).await, Err(Error::LoginChanged)));
+    assert_eq!(e.auth(), before);
+    assert!(e.vault.get(&a.id).unwrap().is_some());
+    e.rota.remove(&a.id, false).await.unwrap();
+    assert_eq!(e.auth(), before);
 }

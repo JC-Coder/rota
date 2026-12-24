@@ -1,7 +1,6 @@
 #!/bin/sh
-# Creates "Rota Local Signing", a self-signed code-signing certificate in your login
-# Keychain. Every Rota build signed with it has the same identity, so macOS remembers
-# "Always Allow" across rebuilds. For your own Mac only; others need a Developer ID.
+# Creates "Rota Local Signing", a self-signed code-signing certificate in your default
+# Keychain. The app and its Keychain helper use it to verify each other locally.
 set -eu
 
 NAME="Rota Local Signing"
@@ -32,5 +31,6 @@ EOF
 pass=$(/usr/bin/openssl rand -hex 16)
 /usr/bin/openssl pkcs12 -export -inkey "$dir/key.pem" -in "$dir/cert.pem" -name "$NAME" \
   -out "$dir/identity.p12" -passout "pass:$pass"
-security import "$dir/identity.p12" -k "$HOME/Library/Keychains/login.keychain-db" -P "$pass" -T /usr/bin/codesign
+keychain=$(security default-keychain -d user | sed 's/^ *"//; s/"$//')
+security import "$dir/identity.p12" -k "$keychain" -P "$pass" -T /usr/bin/codesign
 echo "Created $NAME."

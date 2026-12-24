@@ -172,7 +172,8 @@ export const mockApi: RotaApi = {
     accounts = accounts.map((a) => (a.id === id ? { ...a, name: name ?? a.name, color: color ?? a.color } : a));
     return structuredClone(accounts.find((a) => a.id === id)!);
   },
-  async remove(id) {
+  async remove(id, signOut) {
+    if (signOut && !accounts.find((a) => a.id === id)?.isLive) throw new Error("The active login changed.");
     accounts = accounts.filter((a) => a.id !== id);
   },
   async refreshUsage() {

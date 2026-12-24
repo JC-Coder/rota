@@ -318,7 +318,7 @@ async fn switch_leaves_a_removed_account_behind() {
     let a = e.rota.add_codex_from_sign_in("Work", "teal", sign_in("A", "a")).await.unwrap();
     let b = e.rota.add_codex_from_sign_in("Home", "rose", sign_in("B", "b")).await.unwrap();
     e.rota.switch(&a.id).await.unwrap();
-    e.rota.remove(&a.id).await.unwrap();
+    e.rota.remove(&a.id, false).await.unwrap();
 
     e.rota.switch(&b.id).await.unwrap();
     assert_eq!(e.live_refresh(), "ref-b");
@@ -646,7 +646,7 @@ async fn removing_a_codex_account_clears_its_active_marker_and_switches() {
     let e = env();
     let a = e.rota.add_codex_from_sign_in("Work", "teal", sign_in("A", "a")).await.unwrap();
     e.rota.switch(&a.id).await.unwrap();
-    e.rota.remove(&a.id).await.unwrap();
+    e.rota.remove(&a.id, false).await.unwrap();
     let data = e.rota.store().load().unwrap();
     assert!(data.active_id(Tool::Codex).is_none() && data.switches.is_empty());
     assert!(e.vault.get(&a.id).unwrap().is_none());
@@ -1076,4 +1076,44 @@ async fn an_idle_account_with_sessions_on_it_uses_no_reset() {
     assert!(err.to_string().contains("sessions on this account"), "{err}");
     assert!(e.api().refreshes.lock().unwrap().is_empty());
     assert!(e.api().use_resets.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn remove_and_sign_out_leaves_codex_without_an_auth_file() {
+    let e = env();
+    fs::write(e.codex.auth_file(), "{}").unwrap();
+    let a = e.rota.add_codex_from_sign_in("Work", "teal", sign_in("A", "a")).await.unwrap();
+    e.rota.switch(&a.id).await.unwrap();
+    let mut auth = e.auth();
+    auth["agent_identity"] = json!({"id": "agent"});
+    fs::write(e.codex.auth_file(), auth.to_string()).unwrap();
+    e.rota.remove(&a.id, true).await.unwrap();
+    assert!(!e.codex.auth_file().exists());
+    assert!(e.vault.get(&a.id).unwrap().is_none());
+    assert!(e.rota.list().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn sign_out_refuses_another_codex_login_in_the_same_workspace() {
+    let e = env();
+    let a = e.rota.add_codex_from_sign_in("Work", "teal", sign_in("A", "a")).await.unwrap();
+    e.rota.switch(&a.id).await.unwrap();
+    e.write_live(&login("A", "other")).await;
+    assert!(matches!(e.rota.remove(&a.id, true).await, Err(Error::LoginChanged)));
+    assert_eq!(e.live_refresh(), "ref-other");
+    assert!(e.vault.get(&a.id).unwrap().is_some());
+    e.rota.remove(&a.id, false).await.unwrap();
+    assert_eq!(e.live_refresh(), "ref-other");
+}
+
+#[tokio::test]
+async fn sign_out_preserves_unrelated_codex_fields_and_saved_login() {
+    let e = env();
+    let a = e.rota.add_codex_from_sign_in("Work", "teal", sign_in("A", "a")).await.unwrap();
+    e.rota.switch(&a.id).await.unwrap();
+    let before = e.auth();
+    assert!(e.rota.remove(&a.id, true).await.is_err());
+    assert_eq!(e.auth(), before);
+    assert!(e.vault.get(&a.id).unwrap().is_some());
+    assert!(e.rota.store().load().unwrap().get(&a.id).is_ok());
 }

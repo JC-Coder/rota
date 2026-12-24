@@ -112,7 +112,7 @@ ditto target/release/bundle/macos/Rota.app /Applications/Rota.app
 open /Applications/Rota.app
 ```
 
-The script creates a local signing certificate so every build you make has the same identity, and macOS remembers "Always Allow" across rebuilds. Rota reads Claude Code's Keychain item through macOS's `security` tool, the same way Claude Code does, so that item never prompts. Rota's own saved logins ask once each, the first time a newly signed build reads them.
+The script creates a local signing certificate. The packaged app and its Keychain helper use it to verify each other. Rota stores each macOS login in one Keychain item. The first time it reads a login saved in pieces by an older version, macOS may ask for permission for each piece. Rota verifies the combined login before removing the pieces. Choose **Always Allow** for the verified Rota helper to remember access. Ordinary app updates reuse the signed helper. Replacing the helper or switching between local and published builds can trigger new prompts.
 
 ### Windows
 
@@ -155,7 +155,7 @@ Add every account to Rota first, then remove any per-account Claude providers in
 ## FAQ
 
 **Does switching sign me out of my other accounts?**
-Antigravity switches saved sessions through agy-auth. Adding another Google account signs out the current CLI session first. For Claude Code, Grok Build and Codex, each account's login is kept in your system keychain and swapped in place. Removing an account from Rota doesn't sign it out anywhere.
+Antigravity switches saved sessions through agy-auth. Adding another Google account signs out the current CLI session first. For Claude Code, Grok Build and Codex, each account's login is kept in your system keychain and swapped in place. **Remove from Rota** leaves the provider signed in. For the account in use, **Remove and sign out** also clears its local CLI login. Restart open sessions if they still show the old account. Other devices and Antigravity’s saved agy-auth snapshot are unaffected.
 
 **Can I use accounts for different tools at the same time?**
 Yes. Each tool has its own account in use, so switching Grok accounts never touches your Claude, Codex or Antigravity login, and the other way round.

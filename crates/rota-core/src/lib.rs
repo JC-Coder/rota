@@ -18,6 +18,8 @@ pub mod signin;
 pub mod store;
 pub mod usage;
 pub mod vault;
+#[cfg(target_os = "macos")]
+pub mod mac_vault;
 
 pub use error::{Error, Result};
 pub use rota::{AccountView, COLORS, Rota, SyncOutcome, email_of, plan_label, uuid_of};

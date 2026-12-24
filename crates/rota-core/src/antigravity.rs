@@ -142,6 +142,17 @@ pub async fn identity() -> Result<Option<String>> {
     ))
 }
 
+// The helper retains its saved snapshot. Sign out only the matching CLI session.
+pub(crate) async fn sign_out(email: &str) -> Result<()> {
+    if identity().await?.as_deref() != Some(email) {
+        return Err(Error::LoginChanged);
+    }
+    if !run("agy", &["logout"]).await?.status.success() || identity().await?.is_some() {
+        return Err(Error::SignOutFailed);
+    }
+    Ok(())
+}
+
 // Only record a switch after the first import. Existing sessions may already use that first account.
 fn set_active(data: &mut StoreData, id: Option<String>) -> bool {
     if data.active_id(TOOL) == id.as_deref() {

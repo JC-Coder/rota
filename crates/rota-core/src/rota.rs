@@ -251,13 +251,42 @@ impl<A: Api, G: GrokApi, C: CodexApi> Rota<A, G, C> {
         Ok(out)
     }
 
-    /// Forget an account in Rota. Doesn't sign it out at Anthropic or touch the live login.
-    pub async fn remove(&self, id: &str) -> Result<()> {
+    /// Only an explicit request may clear the current provider login.
+    pub async fn remove(&self, id: &str, sign_out: bool) -> Result<()> {
         let _g = self.lock.lock().await;
         let mut data = self.store.load()?;
         let Account { tool, account_uuid, .. } = data.get(id)?.clone();
+        if sign_out {
+            if data.active_id(tool) != Some(id) {
+                return Err(Error::LoginChanged);
+            }
+            match tool {
+                Tool::Claude => {
+                    let saved = self.saved_login(id)?.ok_or(Error::LoginChanged)?;
+                    live::sign_out(&self.paths, &account_uuid, &saved)?;
+                }
+                Tool::Codex => {
+                    let saved = self.saved_codex_login(id)?.ok_or(Error::LoginChanged)?;
+                    codex_live::sign_out(&self.codex_paths, &account_uuid, &saved).await?;
+                }
+                Tool::Grok => grok_live::sign_out(&self.grok_paths, &account_uuid).await?,
+                Tool::Antigravity => {
+                    // Other agy operations take the session lock first. Never wait for it under the core lock.
+                    let _session = self.agy_lock.try_lock().map_err(|_| Error::Antigravity("Antigravity is busy. Try again."))?;
+                    crate::antigravity::sign_out(&account_uuid).await?;
+                }
+            }
+        }
+
+        let removal_error = |error| {
+            if sign_out {
+                Error::Message(format!("Signed out locally, but couldn't finish removing the account from Rota. {error}"))
+            } else {
+                error
+            }
+        };
         if tool != Tool::Antigravity {
-            self.vault.delete(id)?;
+            self.vault.delete(id).map_err(removal_error)?;
         }
         data.accounts.retain(|a| a.id != id);
         if data.active_id(tool) == Some(id) {
@@ -270,7 +299,7 @@ impl<A: Api, G: GrokApi, C: CodexApi> Rota<A, G, C> {
         if tool != Tool::Antigravity {
             data.removed.entry(tool).or_default().insert(account_uuid);
         }
-        self.store.save(&data)
+        self.store.save(&data).map_err(removal_error)
     }
 
     // ---------- switching ----------
@@ -286,14 +315,14 @@ impl<A: Api, G: GrokApi, C: CodexApi> Rota<A, G, C> {
         let _g = self.lock.lock().await;
         let mut data = self.store.load()?;
         let target = data.get(id)?.clone();
-        let target_login = self.saved_login(id)?.ok_or_else(|| Error::NoSavedLogin(target.name.clone()))?;
 
         // 1. Save the outgoing account's newest login first, so it can't get lost.
-        if let Some(live_login) = live::read_login(&self.paths)? {
-            match self.identify(&data, &live_login).await? {
+        let outgoing = live::read_login(&self.paths)?;
+        if let Some(live_login) = &outgoing {
+            match self.identify(&data, live_login).await? {
                 (Owner::Known(owner), changed) => {
                     if changed {
-                        self.save_login(&mut data, &owner, &live_login)?;
+                        self.save_login(&mut data, &owner, live_login)?;
                     }
                     if owner == id {
                         data.set_active(Tool::Claude, Some(id.into()));
@@ -309,12 +338,19 @@ impl<A: Api, G: GrokApi, C: CodexApi> Rota<A, G, C> {
             }
         }
 
+        // Claude can clear an expired login during startup, leaving T3 Code signed out.
+        let target_login = self.idle_login(&mut data, &target).await?;
+        // Claude may have rotated the outgoing credentials during the network request.
+        if live::read_login(&self.paths)? != outgoing {
+            return Err(Error::Message("Claude Code changed its login. Try switching again.".into()));
+        }
+
         // 2. Swap, verify, roll back on any failure.
         self.write_live(&target_login, &target.oauth_account)?;
         data.set_active(Tool::Claude, Some(id.into()));
         data.record_switch(id, login::now_ms());
         self.store.save(&data)?;
-        Ok(target)
+        Ok(data.get(id)?.clone())
     }
 
     /// Call when the live login file changes. Saves renewed keys to the right account,
@@ -382,7 +418,6 @@ impl<A: Api, G: GrokApi, C: CodexApi> Rota<A, G, C> {
             let mut data = self.store.load()?;
             let acct = data.get(id)?.clone();
             let live_login = live::read_login(&self.paths)?;
-            let saved = self.saved_login(id)?;
             let is_live = self.live_owner_is(&acct)?;
             if is_live {
                 let l = live_login.ok_or_else(|| Error::NoSavedLogin(acct.name.clone()))?;
@@ -391,15 +426,7 @@ impl<A: Api, G: GrokApi, C: CodexApi> Rota<A, G, C> {
                 }
                 login::access_token(&l).unwrap_or_default().to_string()
             } else {
-                let mut l = saved.ok_or_else(|| Error::NoSavedLogin(acct.name.clone()))?;
-                if login::needs_refresh(&l, login::now_ms(), EXPIRY_MARGIN_MS) {
-                    let rt = login::refresh_token(&l).ok_or(Error::Unauthorized)?.to_string();
-                    let resp = self.api.refresh(&rt, &login::scopes(&l)).await?;
-                    login::apply_refresh(&mut l, &resp, login::now_ms());
-                    // Save before anything else: the old long key no longer works.
-                    self.save_login(&mut data, id, &l)?;
-                    self.store.save(&data)?;
-                }
+                let l = self.idle_login(&mut data, &acct).await?;
                 login::access_token(&l).unwrap_or_default().to_string()
             }
         };
@@ -417,6 +444,20 @@ impl<A: Api, G: GrokApi, C: CodexApi> Rota<A, G, C> {
     }
 
     // ---------- internals ----------
+
+    /// Only renew idle logins under the core lock. Claude owns the live one.
+    async fn idle_login(&self, data: &mut StoreData, acct: &Account) -> Result<Value> {
+        let mut l = self.saved_login(&acct.id)?.ok_or_else(|| Error::NoSavedLogin(acct.name.clone()))?;
+        if login::needs_refresh(&l, login::now_ms(), EXPIRY_MARGIN_MS) {
+            let rt = login::refresh_token(&l).ok_or(Error::Unauthorized)?;
+            let resp = self.api.refresh(rt, &login::scopes(&l)).await?;
+            login::apply_refresh(&mut l, &resp, login::now_ms());
+            // Save before anything else: the old long key no longer works.
+            self.save_login(data, &acct.id, &l)?;
+            self.store.save(data)?;
+        }
+        Ok(l)
+    }
 
     fn saved_login(&self, id: &str) -> Result<Option<Value>> {
         Ok(self.vault.get(id)?.and_then(|s| serde_json::from_str(&s).ok()).filter(|l| login::refresh_token(l).is_some()))

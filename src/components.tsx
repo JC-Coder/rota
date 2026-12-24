@@ -56,7 +56,7 @@ export function HealthLine({ account }: { account: Account }) {
 export interface ActionHandlers {
   onRelink(a: Account): void;
   onRename(a: Account, name: string, color: AccountColor): void;
-  onRemove(a: Account): void;
+  onRemove(a: Account, signOut: boolean): void;
 }
 
 export function Actions({ account, h }: { account: Account; h: ActionHandlers }) {
@@ -93,11 +93,16 @@ export function Actions({ account, h }: { account: Account; h: ActionHandlers })
   if (confirmRemove) {
     return (
       <div className="grid gap-2 text-[13px]">
-        <p>Remove {account.name} from Rota? {account.tool === "antigravity" ? "The saved session stays in agy-auth." : "This doesn't sign it out anywhere else."}</p>
-        <div className="flex gap-2">
-          <Button variant="danger" onClick={() => h.onRemove(account)}>Remove</Button>
-          <Button onClick={() => setConfirmRemove(false)}>Keep it</Button>
-        </div>
+        <p>Remove {account.name} from Rota?</p>
+        {account.isLive && (
+          <p className="text-muted">Removing alone keeps you signed in. Signing out also clears the CLI login on this computer. Open sessions may need a restart.</p>
+        )}
+        {account.tool === "antigravity" && <p className="text-muted">The saved session stays in agy-auth.</p>}
+        <Button variant="outline" className="justify-center" onClick={() => h.onRemove(account, false)}>Remove from Rota</Button>
+        {account.isLive && (
+          <Button variant="danger" className="justify-center" onClick={() => h.onRemove(account, true)}>Remove and sign out</Button>
+        )}
+        <Button className="justify-center" onClick={() => setConfirmRemove(false)}>Keep it</Button>
       </div>
     );
   }

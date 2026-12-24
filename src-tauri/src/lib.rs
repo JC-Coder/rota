@@ -20,6 +20,7 @@ use rota_core::sessions::{self, Stale};
 use rota_core::signin;
 use rota_core::store::{Account, Store, Tool};
 use rota_core::settings::{Settings, SettingsStore};
+#[cfg(not(all(target_os = "macos", not(debug_assertions))))]
 use rota_core::vault::KeyringVault;
 use rota_core::{AccountView, Rota, SyncOutcome};
 use serde::Serialize;
@@ -237,10 +238,10 @@ fn update_account(app: AppHandle, state: State<'_, AppState>, id: String, name: 
 }
 
 #[tauri::command]
-async fn remove_account(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<(), String> {
-    state.core.remove(&id).await.map_err(err)?;
+async fn remove_account(app: AppHandle, state: State<'_, AppState>, id: String, sign_out: bool) -> Result<(), String> {
+    let result = state.core.remove(&id, sign_out).await.map_err(err);
     changed(&app);
-    Ok(())
+    result
 }
 
 #[tauri::command]
@@ -1021,12 +1022,19 @@ pub fn run() {
     let grok_auth = grok_paths.auth_file();
     let codex_paths = CodexPaths::default_home().expect("home folder");
     let store = Store::new(Store::default_path().expect("app data folder"));
+    #[cfg(all(target_os = "macos", not(debug_assertions)))]
+    let vault = rota_core::mac_vault::MacVault {
+        helper: std::env::current_exe().expect("Rota executable").with_file_name("../Helpers/rota-keychain"),
+        certificate: include_str!("../binaries/rota-keychain.cert"),
+    };
+    #[cfg(not(all(target_os = "macos", not(debug_assertions))))]
+    let vault = KeyringVault::new("Rota");
     let core: Core = Arc::new(Rota::new(
         paths.clone(),
         grok_paths,
         codex_paths.clone(),
         store,
-        Box::new(KeyringVault::new("Rota")),
+        Box::new(vault),
         HttpApi::new(),
         HttpGrokApi::new(),
         HttpCodexApi::new(),

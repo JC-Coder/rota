@@ -302,12 +302,19 @@ export default function App() {
       await api.update(a.id, name === HIDDEN ? undefined : name, color).catch((e) => showToast({ text: errorText(e), tone: "alert" }));
       reload(api);
     },
-    async onRemove(a) {
-      if (!api) return;
+    async onRemove(a, signOut) {
+      if (!api || busy) return;
+      setBusy(true);
       setDetailId((id) => (id === a.id ? null : id));
-      await api.remove(a.id).catch((e) => showToast({ text: errorText(e), tone: "alert" }));
-      reload(api);
-      showToast({ text: `Removed ${a.name}.` });
+      try {
+        await api.remove(a.id, signOut);
+        showToast({ text: signOut ? `Removed ${a.name} and signed out locally.` : `Removed ${a.name}.` });
+      } catch (e) {
+        showToast({ text: errorText(e), tone: "alert" });
+      } finally {
+        await reload(api);
+        setBusy(false);
+      }
     },
   };
 

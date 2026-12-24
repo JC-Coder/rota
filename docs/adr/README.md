@@ -40,3 +40,6 @@ Write one when a change would break a rule in [architecture.md](../architecture.
 | [0021](0021-antigravity-helper.md) | Switch saved Antigravity sessions through agy-auth | Accepted |
 | [0022](0022-bundled-antigravity-helper.md) | Bundle the Antigravity account helper | Accepted |
 | [0023](0023-switch-away-from-removed-accounts.md) | A switch may replace the login of a removed account | Accepted |
+| [0024](0024-stable-macos-keychain-helper.md) | Stable signed macOS Keychain helper | Accepted |
+| [0025](0025-one-keychain-item-per-macos-login.md) | One Keychain item per saved macOS login | Accepted |
+| [0026](0026-optional-local-sign-out.md) | Optional local sign-out when removing the active account | Accepted |

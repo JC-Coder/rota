@@ -340,7 +340,7 @@ impl<A: Api, G: GrokApi, C: CodexApi> Rota<A, G, C> {
         Ok(())
     }
 
-    fn saved_codex_login(&self, id: &str) -> Result<Option<Login>> {
+    pub(crate) fn saved_codex_login(&self, id: &str) -> Result<Option<Login>> {
         Ok(self.vault.get(id)?.and_then(|s| match serde_json::from_str(&s) {
             Ok(Value::Object(m)) => Some(m),
             _ => None,

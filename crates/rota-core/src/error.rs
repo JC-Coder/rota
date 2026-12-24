@@ -16,6 +16,12 @@ pub enum Error {
     #[error("couldn't find your home folder")]
     NoHome,
 
+    #[error("Couldn't confirm this is still the active login. Refresh Rota and try again.")]
+    LoginChanged,
+
+    #[error("Couldn't verify local sign-out. The account is still saved in Rota.")]
+    SignOutFailed,
+
     #[error("secure storage error: {0}")]
     Vault(String),
 

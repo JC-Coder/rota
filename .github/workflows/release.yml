@@ -94,8 +94,7 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      # Self-signed, so the identity stays the same across releases and macOS keeps
-      # remembering "Always Allow" for Rota's Keychain items after an update.
+      # The app and the stable Keychain helper verify each other against this certificate.
       - name: Import the signing certificate
         if: runner.os == 'macOS'
         env:
@@ -129,6 +128,13 @@ jobs:
           # The builds run in parallel, and each one rewriting latest.json can drop the
           # others' platforms, so the publish job writes it once from the signatures.
           uploadUpdaterJson: false
+
+      - name: Verify the signed Keychain helper survived packaging unchanged
+        if: runner.os == 'macOS'
+        run: |
+          app=target/universal-apple-darwin/release/bundle/macos/Rota.app
+          codesign --verify --deep --strict "$app"
+          cmp src-tauri/binaries/rota-keychain "$app/Contents/Helpers/rota-keychain"
 
   publish:
     name: Publish release

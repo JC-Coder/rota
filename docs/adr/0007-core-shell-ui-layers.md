@@ -2,6 +2,8 @@
 
 Status: Accepted · 2026-11-27
 
+Amended by [0024](0024-stable-macos-keychain-helper.md) for saved logins in macOS release builds.
+
 ## Context
 
 Switching logic has to be testable without real accounts or a running app. The UI needs to be designed and reviewed without touching anyone's logins.
